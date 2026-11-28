@@ -10,63 +10,23 @@ class Queries {
         return data.map(row => row[column])
     }
 
-    async getTotalViews() {
-        const { data, error } = await supabase
-            .from('view_counter')
-            .select('*')
-            .eq('name', 'Total');
+    // Contadores (acessos do site, testador e visualizador de Nightscout): total, do dia e do mês
+    async readCounter(name) {
+        const { data, error } = await supabase.rpc('contador_ler', { p_nome: name });
         if (error) {
-            console.error(`Erro ao buscar contador "Total": ${error.message}`);
+            console.error(`Erro ao ler o contador "${name}": ${error.message}`);
             return null;
         }
-        return data;
+        return data && data[0] ? data[0] : null;
     }
 
-    async getResetMonthlyViews() {
-        const { data, error } = await supabase
-            .rpc('get_and_reset_monthly_views');
+    async incrementCounter(name) {
+        const { data, error } = await supabase.rpc('contador_incrementar', { p_nome: name });
         if (error) {
-            console.error(`Erro ao buscar/resetar contador "Mensal": ${error.message}`);
+            console.error(`Erro ao incrementar o contador "${name}": ${error.message}`);
             return null;
         }
-        return data;
-    }
-
-    async getResetDailyViews() {
-        const { data, error } = await supabase
-            .rpc('get_and_reset_daily_views');
-        if (error) {
-            console.error(`Erro ao buscar/resetar contador "Diária": ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async incrementTotalViews() {
-        const { data, error } = await supabase.rpc('increment_views', { counter_name: 'Total' });
-        if (error) {
-            console.error(`Erro ao incrementar contador "Total": ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async incrementMonthlyViews() {
-        const { data, error } = await supabase.rpc('increment_views', { counter_name: 'Mensal' });
-        if (error) {
-            console.error(`Erro ao incrementar contador "Mensal": ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async incrementDailyViews() {
-        const { data, error } = await supabase.rpc('increment_views', { counter_name: 'Diária' });
-        if (error) {
-            console.error(`Erro ao incrementar contador "Diária": ${error.message}`);
-            return null;
-        }
-        return data;
+        return data && data[0] ? data[0] : null;
     }
 
     async getAuthenticationQuiz(token) {
@@ -81,20 +41,6 @@ class Queries {
             return null;
         }
         return data;
-    }
-
-    async getActiveSessionsQuiz(ipAddress) {
-        const { data: activeSessions, error } = await supabase
-            .from("quiz_sessions")
-            .select("session_id, created_at")
-            .eq("ip_address", ipAddress)
-            .order("created_at", { ascending: true });
-
-        if (error) {
-            console.error(`Erro ao buscar sessões do Quiz de um IP específico": ${error.message}`);
-            return null;
-        }
-        return activeSessions;
     }
 
     async getSessionBySessionID(sessionID) {
@@ -134,10 +80,10 @@ class Queries {
         return data;
     }
 
-    async insertSessionQuiz(sessionID, ipAddress, questionSetID, expiresAt) {
+    async insertSessionQuiz(sessionID, questionSetID, expiresAt) {
         const { error: insertError } = await supabase
             .from("quiz_sessions")
-            .insert([{ session_id: sessionID, ip_address: ipAddress, question_set_id: questionSetID, expires_at: expiresAt }]);
+            .insert([{ session_id: sessionID, question_set_id: questionSetID, expires_at: expiresAt }]);
 
         if (insertError) {
             console.error(`Erro ao inserir sessão do Quiz": ${insertError.message}`);
@@ -145,15 +91,14 @@ class Queries {
         }
     }
 
-    async insertRankingQuiz(name, score, correctCount, ipAddress) {
+    async insertRankingQuiz(name, score, correctCount) {
         const { error: insertError } = await supabase
             .from("quiz_ranking")
             .insert([
                 {
                     name: name,
                     score: score,
-                    correct_count: correctCount,
-                    ip_address: ipAddress
+                    correct_count: correctCount
                 }
             ]);
 
@@ -173,67 +118,39 @@ class Queries {
         return data;
     }
 
-    async getTotalUsageNightscoutTester() {
+    async getAuthentication(name, token) {
         const { data, error } = await supabase
-            .from('nightscout_tester_uses_general')
-            .select('*');
+            .from("authenticator")
+            .select('token')
+            .eq('name', name)
+            .eq('token', token)
+
         if (error) {
-            console.error(`Erro ao buscar contador de usos do testador de Nightscout: ${error.message}`);
+            console.error(`Erro ao buscar autenticação (${name}): ${error.message}`);
             return null;
         }
         return data;
     }
 
-    async incrementNightscoutTesterUses(ipAddress) {
-        const { data, error } = await supabase.rpc('increment_ip_count_nightscout_tester', { ip: ipAddress });
+    async voteFaq(faqId, helpful) {
+        const { error } = await supabase.rpc('vote_faq', { p_faq_id: faqId, p_helpful: helpful });
 
         if (error) {
-            console.error(`Erro ao incrementar uso (individual) do testador de Nightscout": ${error.message}`);
-            return null;
+            console.error(`Erro ao registrar voto do FAQ: ${error.message}`);
+            return false;
         }
-        return data;
+        return true;
     }
 
-    async incrementGeneralNightscoutTesterUses() {
-        const { data, error } = await supabase.rpc('increment_nightscout_tester_uses_general');
+    async getFaqFeedback() {
+        const { data, error } = await supabase.rpc('get_faq_feedback');
 
         if (error) {
-            console.error(`Erro ao incrementar uso (geral) do testador de Nightscout": ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async getTotalUsageNightscoutViewer() {
-        const { data, error } = await supabase
-            .from('nightscout_viewer_uses_general')
-            .select('*');
-        if (error) {
-            console.error(`Erro ao buscar contador de usos do visualizador de Nightscout: ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async incrementNightscoutViewerUses(ipAddress) {
-        const { data, error } = await supabase.rpc('increment_ip_count_nightscout_viewer', { ip: ipAddress });
-
-        if (error) {
-            console.error(`Erro ao incrementar uso (individual) do visualizador de Nightscout": ${error.message}`);
-            return null;
-        }
-        return data;
-    }
-
-    async incrementGeneralNightscoutViewerUses() {
-        const { data, error } = await supabase.rpc('increment_nightscout_viewer_uses_general');
-
-        if (error) {
-            console.error(`Erro ao incrementar uso (geral) do visualizador de Nightscout": ${error.message}`);
+            console.error(`Erro ao buscar votos do FAQ: ${error.message}`);
             return null;
         }
         return data;
     }
 }
 
-module.exports = new Queries();
+module.exports = new Queries();

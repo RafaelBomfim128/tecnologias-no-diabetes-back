@@ -13,11 +13,8 @@ const supabaseProd = createClient(SUPABASE_URL_PROD, SUPABASE_ANON_KEY_PROD);
 
 async function keepSupabaseActive() {
     try {
-        const { data, error } = await supabaseDev
-            .from('view_counter')
-            .select('views')
-            .eq('name', 'Total')
-            .limit(1);
+        // Lê o contador de acessos do site (tabela contadores)
+        const { data, error } = await supabaseDev.rpc('contador_ler', { p_nome: 'acessos_site' });
 
         if (error) {
             throw new Error(`Supabase Dev error: ${error.message}`);
@@ -30,11 +27,7 @@ async function keepSupabaseActive() {
     }
 
     try {
-        const { data, error } = await supabaseProd
-            .from('view_counter')
-            .select('views')
-            .eq('name', 'Total')
-            .limit(1);
+        const { data, error } = await supabaseProd.rpc('contador_ler', { p_nome: 'acessos_site' });
 
         if (error) {
             throw new Error(`Supabase Prod error: ${error.message}`);
@@ -47,4 +40,4 @@ async function keepSupabaseActive() {
     }
 }
 
-module.exports = { keepSupabaseActive };
+module.exports = { keepSupabaseActive };
