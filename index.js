@@ -7,6 +7,7 @@ const quizController = require('./controllers/quizController');
 const proxyController = require('./controllers/proxyController')
 const nightscoutTesterController = require('./controllers/nightscoutTesterController')
 const nightscoutViewerController = require('./controllers/nightscoutViewerController');
+const faqController = require('./controllers/faqController');
 
 dotenv.config();
 const app = express();
@@ -52,6 +53,15 @@ const corsMiddleware = cors({
     optionsSuccessStatus: 200,
 });
 
+// FAQ: leitura dos votos pela publicação do site (servidor a servidor, sem Origin).
+// Fica antes do CORS porque a requisição não vem de navegador; o acesso é pelo token.
+const faqFeedbackReadLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    handler: (req, res) => res.status(429).json({ error: 'Too many requests, please try again later.' }),
+});
+app.get('/api/faq/feedback', faqFeedbackReadLimiter, faqController.getFeedback);
+
 if (process.env.NODE_ENV === 'development') {
     app.use(
         cors({
@@ -63,6 +73,7 @@ if (process.env.NODE_ENV === 'development') {
 } else {
     app.use(corsMiddleware);
     app.options('/api/incrementViews', corsMiddleware);
+    app.options('/api/faq/feedback', corsMiddleware);
 }
 
 // Rate Limiting global
@@ -109,6 +120,19 @@ app.get('/api/monthlyViews', viewsController.getResetMonthlyViews);
 app.get('/api/totalViews', viewsController.getTotalViews);
 app.post('/api/incrementViews', incrementViewCounterLimiter, viewsController.incrementViews);
 
+// Votos do "Isso ajudou?" do FAQ: até 30 votos a cada 10 minutos por IP
+const faqVoteLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    max: 30,
+    handler: (req, res) => {
+        console.error('Rate limit excedido para votos do FAQ:', req.ip);
+        res.status(429).json({ error: 'Too many votes in a short time.' });
+    },
+});
+
+//FAQ
+app.post('/api/faq/feedback', faqVoteLimiter, faqController.submitFeedback);
+
 //Quiz
 app.post('/api/quiz/start-quiz', quizController.startQuiz);
 app.get('/api/quiz/view-sessions', quizController.viewSessionsQuiz);
@@ -140,4 +164,4 @@ app.use((err, req, res, next) => {
 // Inicializa o servidor
 app.listen(PORT, () => {
     console.log(`Server rodando na porta ${PORT} no ambiente: ${process.env.NODE_ENV || 'null'}`);
-});
+});

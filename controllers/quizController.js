@@ -42,13 +42,12 @@ exports.startQuiz = async (req, res) => {
             return res.status(400).json({ error: "Envie exatamente 10 questões." });
         }
 
-        const ipAddress = req.ip;
         const sessionID = uuidv4();
         const questionSetID = questions.map(q => q.id[0]).join("");
         const signature = generateHMAC(sessionID, questionSetID);
         const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-        await queries.insertSessionQuiz(sessionID, ipAddress, questionSetID, expiresAt);
+        await queries.insertSessionQuiz(sessionID, questionSetID, expiresAt);
         await queries.getAndDeleteOldSessionsQuiz();
         return res.status(200).json({ sessionID, questionSetID, signature });
     } catch (error) {
@@ -67,8 +66,7 @@ exports.viewSessionsQuiz = async (req, res) => {
         }
 
         const sessions = await queries.getAndDeleteOldSessionsQuiz()
-        const sessionsList = sessions.map(({ session_id, ip_address, question_set_id, expires_at }) => ({
-            ip: ip_address,
+        const sessionsList = sessions.map(({ session_id, question_set_id, expires_at }) => ({
             sessionID: session_id,
             questionSetID: question_set_id,
             expiresAt: expires_at,
@@ -86,8 +84,6 @@ exports.submitQuizScore = async (req, res) => {
     if (!utils.verifyAllMiddlewares(req, res)) return;
     try {
         const { name, data, sessionID, signature } = req.body;
-
-        const ipAddress = req.ip;
 
         if (!sessionID || !name || !signature || !data) {
             console.log("Dados incompletos:", req.body);
@@ -118,7 +114,7 @@ exports.submitQuizScore = async (req, res) => {
             return res.status(400).json({ error: "Dados inválidos" });
         }
 
-        await queries.insertRankingQuiz(name, score, correctCount, ipAddress)
+        await queries.insertRankingQuiz(name, score, correctCount)
         await queries.deleteSessionQuiz(sessionID)
 
         console.log("Pontuação registrada:", { name, score, correctCount });
@@ -143,4 +139,4 @@ exports.getQuizRanking = async (req, res) => {
         console.error("Erro ao buscar ranking do Quiz:", error);
         res.status(500).json({ error: "Erro interno no servidor." });
     }
-};
+};
