@@ -46,7 +46,7 @@ class Queries {
     async getSessionBySessionID(sessionID) {
         const { data: session, error } = await supabase
             .from("quiz_sessions")
-            .select("question_set_id, expires_at")
+            .select("question_set_id, expires_at, categoria")
             .eq("session_id", sessionID)
             .maybeSingle();
 
@@ -80,10 +80,10 @@ class Queries {
         return data;
     }
 
-    async insertSessionQuiz(sessionID, questionSetID, expiresAt) {
+    async insertSessionQuiz(sessionID, questionSetID, expiresAt, category) {
         const { error: insertError } = await supabase
             .from("quiz_sessions")
-            .insert([{ session_id: sessionID, question_set_id: questionSetID, expires_at: expiresAt }]);
+            .insert([{ session_id: sessionID, question_set_id: questionSetID, expires_at: expiresAt, categoria: category }]);
 
         if (insertError) {
             console.error(`Erro ao inserir sessão do Quiz": ${insertError.message}`);
@@ -91,14 +91,15 @@ class Queries {
         }
     }
 
-    async insertRankingQuiz(name, score, correctCount) {
+    async insertRankingQuiz(name, score, correctCount, category) {
         const { error: insertError } = await supabase
             .from("quiz_ranking")
             .insert([
                 {
                     name: name,
                     score: score,
-                    correct_count: correctCount
+                    correct_count: correctCount,
+                    categoria: category
                 }
             ]);
 
@@ -113,6 +114,17 @@ class Queries {
 
         if (error) {
             console.error(`Erro ao buscar ranking do Quiz: ${error.message}`);
+            return null;
+        }
+        return data;
+    }
+
+    // Ranking do dia e do mês de cada quiz (função em docs/quiz_categorias.sql)
+    async getQuizRankingByCategory() {
+        const { data, error } = await supabase.rpc("quiz_ranking_por_categoria");
+
+        if (error) {
+            console.error(`Erro ao buscar ranking do Quiz por categoria: ${error.message}`);
             return null;
         }
         return data;
