@@ -5,6 +5,10 @@ const utils = require('../utils');
 
 const SECRET_KEY = process.env.SECRET_KEY_QUIZ;
 
+// Quizzes do site. O site antigo não manda a categoria: conta como "diabetes", o único que existia.
+const CATEGORIES = ['diabetes', 'tecnologias'];
+const categoryOf = (value) => (CATEGORIES.includes(value) ? value : 'diabetes');
+
 //Não confidencial
 const key = 'DCC52255D8D31EE38548E7F5B4BB4ABC';
 const obfusKey = 17;
@@ -37,6 +41,7 @@ exports.startQuiz = async (req, res) => {
 
     try {
         const { questions } = req.body;
+        const category = categoryOf(req.body.category);
 
         if (!questions || questions.length !== 10) {
             return res.status(400).json({ error: "Envie exatamente 10 questões." });
@@ -47,7 +52,7 @@ exports.startQuiz = async (req, res) => {
         const signature = generateHMAC(sessionID, questionSetID);
         const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-        await queries.insertSessionQuiz(sessionID, questionSetID, expiresAt);
+        await queries.insertSessionQuiz(sessionID, questionSetID, expiresAt, category);
         await queries.getAndDeleteOldSessionsQuiz();
         return res.status(200).json({ sessionID, questionSetID, signature });
     } catch (error) {
@@ -114,7 +119,8 @@ exports.submitQuizScore = async (req, res) => {
             return res.status(400).json({ error: "Dados inválidos" });
         }
 
-        await queries.insertRankingQuiz(name, score, correctCount)
+        // A categoria vem da sessão aberta no início da rodada, não do que o navegador manda agora
+        await queries.insertRankingQuiz(name, score, correctCount, categoryOf(session.categoria))
         await queries.deleteSessionQuiz(sessionID)
 
         console.log("Pontuação registrada:", { name, score, correctCount });
@@ -129,6 +135,23 @@ exports.submitQuizScore = async (req, res) => {
 exports.getQuizRanking = async (req, res) => {
     if (!utils.verifyAllMiddlewares(req, res)) return;
     try {
+        // Site novo: /api/quiz/ranking?categorias=1 devolve um ranking por quiz
+        if (req.query.categorias) {
+            const rows = await queries.getQuizRankingByCategory();
+            if (!rows) return res.status(500).json({ error: "Erro interno no servidor." });
+
+            const categorias = {};
+            CATEGORIES.forEach(cat => {
+                const ofCategory = rows.filter(row => row.categoria === cat);
+                categorias[cat] = {
+                    daily: ofCategory.filter(row => row.ranking_type === "daily"),
+                    monthly: ofCategory.filter(row => row.ranking_type === "monthly")
+                };
+            });
+            return res.status(200).json({ categorias });
+        }
+
+        // Site antigo: ranking único, como antes
         const data = await queries.getQuizRanking();
 
         const dailyRanking = data.filter(row => row.ranking_type === "daily");
