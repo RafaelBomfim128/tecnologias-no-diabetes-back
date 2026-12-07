@@ -49,6 +49,9 @@ describe('rota com passe', () => {
         const assistente = criarAssistente({
             conteudo,
             contar: async () => {},
+            registrar: async () => {},
+            votar: async () => {},
+            lerNeuronsHoje: async () => null,
             verificarOrigem: () => true,
             turnstile: async token => { verificacoes.push(token); return token === 'bom' ? { ok: true } : { ok: false, motivo: 'reprovado' }; },
             responderImpl: async () => ({ resposta: { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'gemma' }, tentativas: [] }),

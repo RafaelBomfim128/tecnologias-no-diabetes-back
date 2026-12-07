@@ -1,10 +1,14 @@
 // Assistente com IA do site ("Pergunte ao TnD").
-//   POST /api/assistente           { pergunta, token | passe, anteriores? }  -> { texto, links, grupo, origem, modelo?, passe? }
+//   POST /api/assistente           { pergunta, token | passe, anteriores? }  -> { texto, links, grupo, origem, modelo?, passe?, registro }
 //                                  anteriores: até 2 perguntas anteriores da conversa (só as perguntas)
 //                                  passe: entregue depois do Turnstile; vale 30 min (assistente/passe.js)
-//   POST /api/assistente/feedback  { ajudou }           -> soma no contador "Isso ajudou?"
-// Não guarda a pergunta nem o IP: só soma nos contadores (tabela contadores, docs/assistente.sql).
+//                                  registro: número aleatório da linha guardada, para o voto
+//   POST /api/assistente/feedback  { ajudou, registro? } -> soma no contador "Isso ajudou?" e marca o voto na pergunta
+// Soma nos contadores (docs/assistente.sql) e guarda a pergunta limpa, sem IP, por 90 dias
+// (assistente/registro.js e docs/assistente_registro.sql). A pergunta nunca vai para o log.
+const crypto = require('crypto');
 const { Conteudo } = require('../assistente/conteudo');
+const { montarRegistro, ID_VALIDO } = require('../assistente/registro');
 const { CotaCloudflare, Pausas } = require('../assistente/modelos');
 const { responder } = require('../assistente/responder');
 const { conferirTurnstile } = require('../assistente/turnstile');
@@ -43,6 +47,10 @@ function criarAssistente({
     cota = new CotaCloudflare(),
     pausas = new Pausas(),
     contar = nome => require('../queries').incrementCounter(nome),
+    registrar = linha => require('../queries').registrarPerguntaAssistente(linha),
+    votar = (id, ajudou) => require('../queries').votarAssistente(id, ajudou),
+    lerNeuronsHoje = () => require('../queries').neuronsHojeAssistente(),
+    novoId = () => crypto.randomUUID(),
     verificarOrigem = (req, res) => require('../utils').verifyAllMiddlewares(req, res),
     turnstile = conferirTurnstile,
     passes = new Passes(),
@@ -51,6 +59,8 @@ function criarAssistente({
 } = {}) {
     // Contador nunca atrasa nem derruba a resposta
     const somar = nome => Promise.resolve().then(() => contar(nome)).catch(e => console.error(`Assistente: contador ${nome}: ${e.message}`));
+    // O registro também: a resposta sai sem esperar o Supabase
+    const guardar = linha => Promise.resolve().then(() => registrar(linha)).catch(e => console.error(`Assistente: registro: ${e.message}`));
 
     async function perguntar(req, res) {
         if (!verificarOrigem(req, res)) return;
@@ -71,13 +81,17 @@ function criarAssistente({
 
         try {
             const inicio = Date.now();
-            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: limparAnteriores(anteriores) });
+            const conversa = limparAnteriores(anteriores);
+            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: conversa });
+            const ms = Date.now() - inicio;
             somar(CONTADORES.perguntas);
             somar(resposta.origem === 'ia' ? CONTADORES[resposta.modelo] || CONTADORES.gemma : CONTADORES[resposta.origem]);
+            const registro = novoId();
+            guardar(montarRegistro({ id: registro, pergunta: texto, anteriores: conversa, resposta, tentativas, ms }));
             // Log sem a pergunta: só o caminho que a resposta fez
-            console.log(`Assistente: ${resposta.origem}${resposta.modelo ? ` (${resposta.modelo})` : ''}${resposta.categoria ? ` [${resposta.categoria}]` : ''} em ${Date.now() - inicio} ms` +
+            console.log(`Assistente: ${resposta.origem}${resposta.modelo ? ` (${resposta.modelo})` : ''}${resposta.categoria ? ` [${resposta.categoria}]` : ''} em ${ms} ms` +
                 (tentativas.length ? ` | ${tentativas.map(t => `${t.modelo}: ${t.erro || 'ok'}`).join('; ')}` : ''));
-            return res.status(200).json(comPasse(resposta));
+            return res.status(200).json(comPasse({ ...resposta, registro }));
         } catch (error) {
             console.error('Assistente: erro inesperado:', error.message);
             return res.status(500).json({ error: 'Erro interno no servidor.' });
@@ -86,13 +100,32 @@ function criarAssistente({
 
     async function feedback(req, res) {
         if (!verificarOrigem(req, res)) return;
-        const { ajudou } = req.body || {};
+        const { ajudou, registro } = req.body || {};
         if (typeof ajudou !== 'boolean') return res.status(400).json({ error: 'Dados inválidos' });
         somar(ajudou ? CONTADORES.sim : CONTADORES.nao);
+        // Sem registro (site antigo) ou fora do formato: só o contador
+        if (typeof registro === 'string' && ID_VALIDO.test(registro)) {
+            Promise.resolve().then(() => votar(registro, ajudou)).catch(e => console.error(`Assistente: voto: ${e.message}`));
+        }
         return res.status(200).json({ ok: true });
     }
 
-    return { perguntar, feedback, iniciar: () => conteudo.iniciar(), conteudo, cota };
+    // Depois de reiniciar, a conta de neurons do dia continua de onde estava (se o Supabase responder)
+    async function retomarCota() {
+        try {
+            const neurons = await lerNeuronsHoje();
+            if (neurons != null) cota.retomar(neurons);
+        } catch (e) {
+            console.error(`Assistente: não deu para ler o gasto do dia: ${e.message}`);
+        }
+    }
+
+    function iniciar() {
+        retomarCota();
+        return conteudo.iniciar();
+    }
+
+    return { perguntar, feedback, iniciar, conteudo, cota, retomarCota };
 }
 
 module.exports = { criarAssistente, limparAnteriores, CONTADORES, MIN_CARACTERES, MAX_CARACTERES, MAX_ANTERIORES };

@@ -29,6 +29,35 @@ class Queries {
         return data && data[0] ? data[0] : null;
     }
 
+    // Assistente com IA: uma linha por pergunta (docs/assistente_registro.sql). Sem IP.
+    async registrarPerguntaAssistente(registro) {
+        const { error } = await supabase.rpc('assistente_registrar', { p: registro });
+        if (error) {
+            console.error(`Erro ao registrar pergunta do assistente: ${error.message}`);
+            return false;
+        }
+        return true;
+    }
+
+    async votarAssistente(id, ajudou) {
+        const { error } = await supabase.rpc('assistente_votar', { p_id: id, p_ajudou: ajudou });
+        if (error) {
+            console.error(`Erro ao registrar o voto do assistente: ${error.message}`);
+            return false;
+        }
+        return true;
+    }
+
+    // Neurons da Cloudflare gastos hoje (dia UTC), para o servidor retomar a conta depois de reiniciar
+    async neuronsHojeAssistente() {
+        const { data, error } = await supabase.rpc('assistente_neurons_hoje');
+        if (error) {
+            console.error(`Erro ao ler o gasto de neurons do dia: ${error.message}`);
+            return null;
+        }
+        return Number(data) || 0;
+    }
+
     async getAuthenticationQuiz(token) {
         const { data, error } = await supabase
             .from("authenticator")

@@ -1,5 +1,5 @@
 // O caminho de uma pergunta: resposta fixa → busca → Gemma (Cloudflare) → gpt-oss-120b (Groq) → modo guiado.
-// Nada da pergunta é guardado nem vai para o log.
+// A pergunta nunca vai para o log. O registro de uso (assistente/registro.js) é feito pelo controller.
 const { buscarNaConversa, normalizar, termos } = require('./busca');
 const { SYSTEM_PROMPT, respostaFixa, montarMensagem, conferirResposta, removerLinks } = require('./regras');
 const { MODELOS, chamarModelo, neuronsGastos } = require('./modelos');
@@ -98,18 +98,21 @@ async function responder(pergunta, { indice, cota, pausas, env = process.env, fe
             continue;
         }
         const r = await chamarModelo(modelo, mensagens, { env, fetchImpl });
-        if (r.uso && modelo.provedor === 'cloudflare') cota.somar(neuronsGastos(modelo, r.uso));
+        const neurons = modelo.provedor === 'cloudflare' ? neuronsGastos(modelo, r.uso) : 0;
+        if (neurons) cota.somar(neurons);
+        // Gasto de cada chamada (vai para o registro de uso; nunca para o site)
+        const gasto = { provedor: modelo.provedor, uso: r.uso || null, neurons, limites: r.limites || null };
         if (r.erro) {
             if (r.pausaMs) pausas.pausar(modelo.nome, r.pausaMs);
-            tentativas.push({ modelo: modelo.nome, erro: r.erro, ms: r.ms });
+            tentativas.push({ modelo: modelo.nome, erro: r.erro, ms: r.ms, ...gasto });
             continue;
         }
         const conferencia = conferirResposta(r.texto, indice.linksPermitidos);
         if (conferencia.bloqueada) {
-            tentativas.push({ modelo: modelo.nome, erro: `descartada (${conferencia.alertas.join(', ')})`, ms: r.ms });
+            tentativas.push({ modelo: modelo.nome, erro: `descartada (${conferencia.alertas.join(', ')})`, ms: r.ms, ...gasto });
             continue;
         }
-        tentativas.push({ modelo: modelo.nome, ms: r.ms, alertas: conferencia.alertas });
+        tentativas.push({ modelo: modelo.nome, ms: r.ms, alertas: conferencia.alertas, ...gasto });
         const paginas = paginasCitadas(indice, conferencia.urls);
         return {
             resposta: {
