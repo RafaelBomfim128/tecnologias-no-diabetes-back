@@ -93,6 +93,3 @@ lerna-debug.log
 Thumbs.db
 # Local Netlify folder
 .netlify
-
-# Relatórios do teste do assistente (npm run assistente:teste)
-temp/
