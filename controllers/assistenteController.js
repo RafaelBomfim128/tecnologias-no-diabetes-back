@@ -1,5 +1,6 @@
 // Assistente com IA do site ("Pergunte ao TnD").
-//   POST /api/assistente           { pergunta, token }  -> { texto, links, grupo, origem, modelo? }
+//   POST /api/assistente           { pergunta, token, anteriores? }  -> { texto, links, grupo, origem, modelo? }
+//                                  anteriores: até 2 perguntas anteriores da conversa (só as perguntas)
 //   POST /api/assistente/feedback  { ajudou }           -> soma no contador "Isso ajudou?"
 // Não guarda a pergunta nem o IP: só soma nos contadores (tabela contadores, docs/assistente.sql).
 const { Conteudo } = require('../assistente/conteudo');
@@ -9,6 +10,21 @@ const { conferirTurnstile } = require('../assistente/turnstile');
 
 const MIN_CARACTERES = 3;
 const MAX_CARACTERES = 300;
+const MAX_ANTERIORES = 2;
+
+function limparTexto(valor) {
+    return typeof valor === 'string' ? valor.replace(/\s+/g, ' ').trim() : '';
+}
+
+function textoValido(texto) {
+    return texto.length >= MIN_CARACTERES && texto.length <= MAX_CARACTERES;
+}
+
+// Perguntas anteriores da conversa: o que vier fora do formato é ignorado (a pergunta atual segue sozinha)
+function limparAnteriores(valor) {
+    if (!Array.isArray(valor)) return [];
+    return valor.slice(-MAX_ANTERIORES).map(limparTexto).filter(textoValido);
+}
 
 const CONTADORES = {
     perguntas: 'assistente_perguntas',
@@ -35,9 +51,9 @@ function criarAssistente({
 
     async function perguntar(req, res) {
         if (!verificarOrigem(req, res)) return;
-        const { pergunta, token } = req.body || {};
-        const texto = typeof pergunta === 'string' ? pergunta.replace(/\s+/g, ' ').trim() : '';
-        if (texto.length < MIN_CARACTERES || texto.length > MAX_CARACTERES) {
+        const { pergunta, token, anteriores } = req.body || {};
+        const texto = limparTexto(pergunta);
+        if (!textoValido(texto)) {
             return res.status(400).json({ error: 'pergunta_invalida', min: MIN_CARACTERES, max: MAX_CARACTERES });
         }
         const humano = await turnstile(token, { env });
@@ -46,7 +62,7 @@ function criarAssistente({
 
         try {
             const inicio = Date.now();
-            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env });
+            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: limparAnteriores(anteriores) });
             somar(CONTADORES.perguntas);
             somar(resposta.origem === 'ia' ? CONTADORES[resposta.modelo] || CONTADORES.gemma : CONTADORES[resposta.origem]);
             // Log sem a pergunta: só o caminho que a resposta fez
@@ -70,4 +86,4 @@ function criarAssistente({
     return { perguntar, feedback, iniciar: () => conteudo.iniciar(), conteudo, cota };
 }
 
-module.exports = { criarAssistente, CONTADORES, MIN_CARACTERES, MAX_CARACTERES };
+module.exports = { criarAssistente, limparAnteriores, CONTADORES, MIN_CARACTERES, MAX_CARACTERES, MAX_ANTERIORES };
