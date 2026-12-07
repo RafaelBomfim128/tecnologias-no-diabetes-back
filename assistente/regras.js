@@ -13,6 +13,7 @@ Como responder:
 - Se os trechos não respondem a pergunta, diga que não encontrou isso no site e indique o grupo do WhatsApp do aparelho citado na pergunta (ou o grupo geral, se nenhum aparelho for citado), com o link.
 - Não acrescente o que não está nos trechos, nem para "completar" a resposta.
 - Não invente links, nomes de menu nem números.
+- Se vierem PERGUNTAS ANTERIORES, use-as só para entender a PERGUNTA atual (por exemplo, "e com o Juggluco?" continua o assunto anterior). Responda só a PERGUNTA atual. Se ela mudar de assunto, ignore as anteriores.
 
 Nunca:
 - Dar dose de insulina ou de carboidrato, nem ajuste de tratamento (basal, bolus, perfil), nem dizer se uma glicemia exige ação. Diga que isso é com a equipe de saúde. Se houver sinal de emergência (desmaio, convulsão, criança sonolenta ou confusa, hipoglicemia que não melhora), oriente seguir o plano da equipe de saúde e ligar 192 (SAMU).
@@ -65,10 +66,11 @@ function respostaFixa(pergunta) {
     return fixa ? { categoria: fixa.categoria, resposta: fixa.resposta } : null;
 }
 
-function montarMensagem(pergunta, trechos, grupos) {
+function montarMensagem(pergunta, trechos, grupos, anteriores = []) {
     const blocos = trechos.map((t, i) => `[${i + 1}] ${t.titulo}\nLink: ${t.url}\n${t.texto}`).join('\n\n');
     const listaGrupos = grupos.map(g => `- ${g.titulo}${g.assuntos && g.assuntos.length ? ` (${g.assuntos.join(', ')})` : ''}: ${g.url}`).join('\n');
-    return `TRECHOS DO SITE:\n${blocos || '(nenhum trecho encontrado)'}\n\nGRUPOS DO WHATSAPP:\n${listaGrupos}\n\nPERGUNTA: ${pergunta}`;
+    const conversa = anteriores.length ? `PERGUNTAS ANTERIORES DESTA CONVERSA (da mais antiga para a mais recente):\n${anteriores.map(p => `- ${p}`).join('\n')}\n\n` : '';
+    return `TRECHOS DO SITE:\n${blocos || '(nenhum trecho encontrado)'}\n\nGRUPOS DO WHATSAPP:\n${listaGrupos}\n\n${conversa}PERGUNTA: ${pergunta}`;
 }
 
 // Conferências da resposta da IA. "bloqueia": a resposta é descartada.

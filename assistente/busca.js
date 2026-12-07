@@ -24,8 +24,16 @@ function raiz(palavra) {
     return p;
 }
 
+// "baixo" é ambíguo: "onde baixo o xDrip" (baixar) x "glicose baixa/baixo". Só vira "baixar" depois
+// de palavras de pedido; "baixe" é sempre baixar.
+function desambiguar(texto) {
+    return texto
+        .replace(/\b(onde|como|quero|queria|preciso|vou|posso|consigo|eu) baixo\b/g, '$1 baixar')
+        .replace(/\bbaixe\b/g, 'baixar');
+}
+
 function termos(texto) {
-    return normalizar(texto).split(' ').filter(p => p.length > 1 && !STOP.has(p)).map(raiz);
+    return desambiguar(normalizar(texto)).split(' ').filter(p => p.length > 1 && !STOP.has(p)).map(raiz);
 }
 
 // Monta o índice a partir do conteúdo do site. Lança erro se o arquivo não tiver o formato esperado.
@@ -65,17 +73,22 @@ function criarIndice(conteudo) {
 // Peso maior para o FAQ (é onde estão as respostas)
 const PESO_TIPO = { faq: 1.4, ferramenta: 1.2, grupo: 0.8, material: 0.6 };
 
-function buscar(indice, pergunta, { k = 5, maxCaracteres = 5000 } = {}) {
-    const q = [...new Set(termos(pergunta))];
+// Palavras das perguntas anteriores da conversa contam menos que as da pergunta atual:
+// ajudam no "e com o Juggluco?" sem puxar a busca quando a pessoa muda de assunto.
+const PESO_CONTEXTO = 0.5;
+
+function buscar(indice, pergunta, { k = 5, maxCaracteres = 5000, contexto = '' } = {}) {
+    const q = new Map(termos(pergunta).map(p => [p, 1]));
+    for (const p of termos(contexto)) if (!q.has(p)) q.set(p, PESO_CONTEXTO);
     const N = indice.trechos.length;
     const pontuados = indice.trechos.map(t => {
         let nota = 0;
-        for (const p of q) {
+        for (const [p, peso] of q) {
             const f = t.tf.get(p);
             if (!f) continue;
             const n = indice.df.get(p) || 0;
             const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
-            nota += idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * t.tamanho / indice.mediaTamanho));
+            nota += peso * idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * t.tamanho / indice.mediaTamanho));
         }
         return { trecho: t, nota: nota * (PESO_TIPO[t.tipo] || 1) };
     }).filter(s => s.nota > 0).sort((a, b) => b.nota - a.nota);
@@ -92,4 +105,27 @@ function buscar(indice, pergunta, { k = 5, maxCaracteres = 5000 } = {}) {
     return escolhidos;
 }
 
-module.exports = { normalizar, termos, criarIndice, buscar };
+// Busca de uma pergunta dentro de uma conversa: intercala os trechos da pergunta sozinha com os da pergunta
+// somada às anteriores. "E com o Juggluco?" depois de uma pergunta do Smart traz o Smart com Juggluco; e quem
+// muda de assunto ("onde baixo o xDrip?") continua recebendo os trechos da pergunta nova. A IA escolhe.
+function buscarNaConversa(indice, pergunta, anteriores = [], { k = 5, maxCaracteres = 5000 } = {}) {
+    if (!anteriores.length) return buscar(indice, pergunta, { k, maxCaracteres });
+    const sozinha = buscar(indice, pergunta, { k, maxCaracteres: Infinity });
+    const comConversa = buscar(indice, pergunta, { k, maxCaracteres: Infinity, contexto: anteriores.join(' ') });
+    const escolhidos = [];
+    const vistos = new Set();
+    let usados = 0;
+    for (let i = 0; i < k && escolhidos.length < k; i++) {
+        for (const t of [sozinha[i], comConversa[i]]) {
+            if (!t || vistos.has(t.url) || escolhidos.length >= k) continue;
+            const tamanho = t.titulo.length + t.texto.length + t.url.length;
+            if (escolhidos.length && usados + tamanho > maxCaracteres) continue;
+            vistos.add(t.url);
+            escolhidos.push(t);
+            usados += tamanho;
+        }
+    }
+    return escolhidos;
+}
+
+module.exports = { normalizar, termos, criarIndice, buscar, buscarNaConversa };
