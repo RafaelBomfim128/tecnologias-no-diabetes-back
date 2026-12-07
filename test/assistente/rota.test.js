@@ -69,17 +69,23 @@ describe('Turnstile', () => {
 describe('rotas /api/assistente', () => {
     async function montar({ pronto = true, humano = true, resposta: r = { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'groq' } } = {}) {
         const contados = [];
+        const registros = [];
+        const votos = [];
         const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
         if (pronto) await conteudo.atualizar();
         const assistente = criarAssistente({
             conteudo,
             contar: async nome => { contados.push(nome); },
+            registrar: async linha => { registros.push(linha); },
+            votar: async (id, ajudou) => { votos.push([id, ajudou]); },
+            lerNeuronsHoje: async () => 4321,
+            novoId: () => '0b6c1e2a-1111-4222-8333-944455556666',
             verificarOrigem: () => true,
             turnstile: async () => (humano ? { ok: true } : { ok: false, motivo: 'reprovado' }),
             responderImpl: async () => ({ resposta: r, tentativas: [] }),
             env: {}
         });
-        return { assistente, contados };
+        return { assistente, contados, registros, votos };
     }
 
     test('responde e soma nos contadores', async () => {
@@ -125,5 +131,57 @@ describe('rotas /api/assistente', () => {
         assert.equal(sim.statusCode, 200);
         assert.equal(errado.statusCode, 400);
         assert.deepEqual(contados, [CONTADORES.sim]);
+    });
+
+    test('guarda a pergunta limpa (sem e-mail) e devolve o número do registro', async () => {
+        const { assistente, registros } = await montar();
+        const res = resFalsa();
+        await assistente.perguntar({ body: { pergunta: 'meu e-mail é fulano@exemplo.com, como calibrar?', token: 't', anteriores: ['como conectar o smart'] } }, res);
+        await new Promise(r => setImmediate(r));
+        assert.equal(res.corpo.registro, '0b6c1e2a-1111-4222-8333-944455556666');
+        assert.equal(registros.length, 1);
+        assert.equal(registros[0].id, res.corpo.registro);
+        assert.equal(registros[0].pergunta, 'meu e-mail é [e-mail], como calibrar?');
+        assert.equal(registros[0].com_contexto, true);
+        assert.equal(registros[0].origem, 'ia');
+        assert.equal(registros[0].modelo, 'groq');
+        assert.ok(!JSON.stringify(registros[0]).includes('conectar o smart'), 'as anteriores não são guardadas');
+    });
+
+    test('o registro com erro não atrapalha a resposta', async () => {
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
+        await conteudo.atualizar();
+        const assistente = criarAssistente({
+            conteudo,
+            contar: async () => {},
+            registrar: async () => { throw new Error('Supabase fora do ar'); },
+            votar: async () => {},
+            lerNeuronsHoje: async () => null,
+            verificarOrigem: () => true,
+            turnstile: async () => ({ ok: true }),
+            responderImpl: async () => ({ resposta: { texto: 'ok', links: [], grupo: null, origem: 'guiado' }, tentativas: [] }),
+            env: {}
+        });
+        const res = resFalsa();
+        await assistente.perguntar({ body: { pergunta: 'como calibrar o sensor', token: 't' } }, res);
+        await new Promise(r => setImmediate(r));
+        assert.equal(res.statusCode, 200);
+    });
+
+    test('o voto com o número do registro marca a pergunta; sem número ou com número estranho, só o contador', async () => {
+        const { assistente, votos, contados } = await montar();
+        const id = '0b6c1e2a-1111-4222-8333-944455556666';
+        await assistente.feedback({ body: { ajudou: false, registro: id } }, resFalsa());
+        await assistente.feedback({ body: { ajudou: true } }, resFalsa());
+        await assistente.feedback({ body: { ajudou: true, registro: "x'; drop table" } }, resFalsa());
+        await new Promise(r => setImmediate(r));
+        assert.deepEqual(votos, [[id, false]]);
+        assert.equal(contados.length, 3);
+    });
+
+    test('ao ligar, retoma o gasto de neurons do dia guardado no Supabase', async () => {
+        const { assistente } = await montar();
+        await assistente.retomarCota();
+        assert.equal(assistente.cota.usados, 4321);
     });
 });

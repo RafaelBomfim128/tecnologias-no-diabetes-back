@@ -97,6 +97,9 @@ describe('rota: perguntas anteriores', () => {
         const assistente = criarAssistente({
             conteudo,
             contar: async () => {},
+            registrar: async () => {},
+            votar: async () => {},
+            lerNeuronsHoje: async () => null,
             verificarOrigem: () => true,
             turnstile: async () => ({ ok: true }),
             responderImpl: async (pergunta, opcoes) => {
