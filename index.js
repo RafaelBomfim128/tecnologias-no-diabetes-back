@@ -8,12 +8,10 @@ const proxyController = require('./controllers/proxyController')
 const nightscoutTesterController = require('./controllers/nightscoutTesterController')
 const nightscoutViewerController = require('./controllers/nightscoutViewerController');
 const faqController = require('./controllers/faqController');
-const { criarAssistente } = require('./controllers/assistenteController');
 
 dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
-const assistente = criarAssistente();
 
 // Middleware para JSON
 app.use(express.json());
@@ -76,8 +74,6 @@ if (process.env.NODE_ENV === 'development') {
     app.use(corsMiddleware);
     app.options('/api/incrementViews', corsMiddleware);
     app.options('/api/faq/feedback', corsMiddleware);
-    app.options('/api/assistente', corsMiddleware);
-    app.options('/api/assistente/feedback', corsMiddleware);
 }
 
 // Rate Limiting global
@@ -137,23 +133,6 @@ const faqVoteLimiter = rateLimit({
 //FAQ
 app.post('/api/faq/feedback', faqVoteLimiter, faqController.submitFeedback);
 
-// Assistente com IA: até 10 perguntas a cada 10 minutos por IP (o IP fica só na memória do limitador).
-// As cotas grátis de IA são da conta inteira, então o limite é mais apertado que o das outras rotas.
-const assistenteLimiter = rateLimit({
-    windowMs: 10 * 60 * 1000,
-    max: 10,
-    handler: (req, res) => res.status(429).json({ error: 'muitas_perguntas' }),
-});
-const assistenteFeedbackLimiter = rateLimit({
-    windowMs: 10 * 60 * 1000,
-    max: 30,
-    handler: (req, res) => res.status(429).json({ error: 'Too many votes in a short time.' }),
-});
-
-//Assistente
-app.post('/api/assistente', assistenteLimiter, assistente.perguntar);
-app.post('/api/assistente/feedback', assistenteFeedbackLimiter, assistente.feedback);
-
 //Quiz
 app.post('/api/quiz/start-quiz', quizController.startQuiz);
 app.get('/api/quiz/view-sessions', quizController.viewSessionsQuiz);
@@ -185,6 +164,4 @@ app.use((err, req, res, next) => {
 // Inicializa o servidor
 app.listen(PORT, () => {
     console.log(`Server rodando na porta ${PORT} no ambiente: ${process.env.NODE_ENV || 'null'}`);
-    // Baixa o conteúdo do site para o assistente (sem ele, a rota responde 503 e o site esconde o assistente)
-    assistente.iniciar();
 });

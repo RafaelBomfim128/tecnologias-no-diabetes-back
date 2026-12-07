@@ -1,6 +1,6 @@
 # Backend do Tecnologias no Diabetes
 
-API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br): contadores de acesso, quiz, votos do "Isso ajudou?" do FAQ, proxy do Nightscout e o assistente com IA ("Pergunte ao TnD"). O site é estático e continua útil se esta API cair: tudo que vem daqui é complemento.
+API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br): contadores de acesso, quiz, votos do "Isso ajudou?" do FAQ e proxy do Nightscout. O site é estático e continua útil se esta API cair: tudo que vem daqui é complemento.
 
 **O contexto completo do projeto** (o que é a comunidade, quem usa, regras de conteúdo, planilha, decisões) está no repositório do site, `tecnologias-no-diabetes`:
 - `AGENTS.md`: comece por ele;
@@ -20,14 +20,12 @@ API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br)
 | Arquivo | O que faz |
 | --- | --- |
 | `index.js` | Express 5: CORS, limites por IP, rotas |
-| `controllers/` | `viewsController` (acessos), `quizController`, `faqController`, `proxyController`, `nightscoutTesterController`, `nightscoutViewerController`, `assistenteController` |
-| `assistente/` | Assistente com IA: `busca.js` (BM25 no conteúdo do site), `regras.js` (instruções, respostas fixas, conferência da resposta), `modelos.js` (Gemma na Cloudflare, gpt-oss-120b no Groq, cota de neurons), `responder.js` (o caminho de uma pergunta), `conteudo.js` (baixa e atualiza o conteúdo), `turnstile.js`, `perguntas.json` e `testarRespostas.js` (teste com os modelos de verdade) |
-| `test/` | Testes (`node --test`), sem chamar serviços de fora |
+| `controllers/` | `viewsController` (acessos), `quizController`, `faqController`, `proxyController`, `nightscoutTesterController`, `nightscoutViewerController` |
 | `queries.js` | Chamadas ao Supabase |
 | `supabaseClient.js` | Cliente do Supabase (`SUPABASE_URL` decide se é desenvolvimento ou produção) |
 | `utils.js` | Validação do `x-api-key` e utilitários |
 | `preventIdleScript.js`, `keep-alive.js` | Consulta diária para o Supabase grátis não pausar |
-| `docs/*.sql` | Scripts do banco (`contadores.sql`, `faq_feedback.sql`, `limpeza.sql`, `quiz_categorias.sql`, `assistente.sql`) |
+| `docs/*.sql` | Scripts do banco (`contadores.sql`, `faq_feedback.sql`, `limpeza.sql`, `quiz_categorias.sql`) |
 | `Dockerfile` | Imagem usada no Northflank (Node 20, `npm start`) |
 
 ## Rotas
@@ -39,8 +37,6 @@ API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br)
 | `POST /api/quiz/start-quiz`, `POST /api/quiz/submit`, `GET /api/quiz/ranking`, `GET /api/quiz/view-sessions` | Quiz (perguntas criptografadas no build do site com a mesma chave). Dois quizzes: `start-quiz` recebe `category` (`diabetes` ou `tecnologias`; sem ela, `diabetes`), a categoria fica na sessão e vai para o ranking no `submit`. `ranking?categorias=1` devolve `{ categorias: { diabetes: {daily, monthly}, tecnologias: {...} } }`; sem o parâmetro, o formato antigo |
 | `POST /api/faq/feedback` | Voto Sim/Não de uma dúvida |
 | `GET /api/faq/feedback` | Totais para o build do site gravar na coluna M da aba FAQ. Fica antes do CORS (chamada servidor a servidor) e exige o token "FAQ Feedback" da tabela `authenticator` no cabeçalho `Authorization` |
-| `POST /api/assistente` | Assistente com IA. Recebe `{ pergunta, token }` (3 a 300 caracteres; `token` do Turnstile) e devolve `{ texto, links: [{titulo, url}], grupo: {titulo, url} \| null, origem: 'fixa' \| 'ia' \| 'guiado', modelo?, categoria? }`. 400 pergunta inválida, 403 origem ou Turnstile, 429 mais de 10 perguntas em 10 min por IP, 503 sem o conteúdo do site. Cada pergunta é independente (sem histórico). Não guarda a pergunta nem o IP |
-| `POST /api/assistente/feedback` | "Isso ajudou?" do assistente: `{ ajudou: true \| false }` |
 | `GET /api/proxy` | Proxy para o "Testar meu Nightscout" quando o site da pessoa recusa CORS |
 | `GET/POST /api/nightscoutTesterUses`, `/api/incrementNightscoutTesterUses` | Contador de usos do testador |
 | `GET/POST /api/nightscoutViewerUses`, `/api/incrementNightscoutViewerUses` | Contador de usos das glicemias em tabela |
@@ -50,26 +46,13 @@ CORS aceita `tecnologiasnodiabetes.com.br` (e subdomínios) e as prévias `*--di
 ## Variáveis de ambiente
 `PORT`, `NODE_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_URL_PROD`, `SUPABASE_ANON_KEY_PROD` (só o keep-alive), `SECRET_API_KEY` (cabeçalho `x-api-key` do site), `SECRET_KEY_QUIZ` (precisa ser igual à usada no build do site).
 
-Assistente: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (token "Workers AI", só leitura e uso do Workers AI), `GROQ_API_KEY`, `TURNSTILE_SECRET` (sem ela, o Turnstile é pulado só em `NODE_ENV=development`), `ASSISTENTE_CONTEUDO_URL` (opcional; padrão `https://tecnologiasnodiabetes.com.br/assistente-corpus.json`; aceita um caminho de arquivo local, ex.: `../tecnologias-no-diabetes/dist/assistente-corpus.json`).
-
 ## Workflows
 - `keep-supabase-active.yml`: todo dia às 9h UTC roda `keep-alive.js`.
 - `cleanup-devicestatus.yml`: de hora em hora mantém só os 3 últimos documentos da coleção `devicestatus` de um MongoDB (secret `MONGODB_URI`). Não faz parte do site.
-
-## Assistente com IA
-Guia completo (testes dos modelos, regras, decisões): `docs/contexto/assistente-ia.md` no repositório do site.
-- Caminho de cada pergunta: resposta fixa (emergência, dose, prazo do sensor, compra/SUS, avisos do AndroidAPS, política) → busca dos 5 trechos mais parecidos → Gemma 4 (Cloudflare) → gpt-oss-120b (Groq) → modo guiado (só os links). Qualquer falha de um modelo pula para o próximo, sem esperar.
-- Resposta com "extensão"/"reset", preço/venda/SUS ou cara de dose é descartada; link que não existe no conteúdo sai do texto.
-- Cota da Cloudflare: o gasto de neurons do dia fica na memória e para em 9.000 (o grátis é 10.000 por dia, UTC). Modelo com 401/403/404/410 fica de fora por 1 hora; com 429, pelo tempo do `retry-after`.
-- O conteúdo (`assistente-corpus.json`) é gerado no build do site e baixado ao iniciar e de 6 em 6 horas. Sem ele, a rota responde 503.
-- Contadores: `assistente_perguntas`, `assistente_fixa`, `assistente_ia_cloudflare`, `assistente_ia_groq`, `assistente_guiado`, `assistente_ajudou_sim`, `assistente_ajudou_nao` (criados por `docs/assistente.sql`).
-- Para mexer nas respostas fixas ou nas instruções: rode `npm test` e acrescente casos em `test/assistente/regras.test.js`. Os textos fixos são revisados por um admin.
 
 ## Rodar
 ```
 npm install
 npm start
-npm test                       # testes, sem chamar serviços de fora
-npm run assistente:teste       # 45 perguntas com os modelos de verdade (usa as chaves do .env); relatório em temp/assistente/
 ```
 Precisa de um `.env` com as variáveis acima, apontando para o projeto de desenvolvimento do Supabase.
