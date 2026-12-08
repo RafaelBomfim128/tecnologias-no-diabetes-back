@@ -21,13 +21,13 @@ API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br)
 | --- | --- |
 | `index.js` | Express 5: CORS, limites por IP, rotas |
 | `controllers/` | `viewsController` (acessos), `quizController`, `faqController`, `proxyController`, `nightscoutTesterController`, `nightscoutViewerController`, `assistenteController` |
-| `assistente/` | Assistente com IA: `busca.js` (BM25 no conteúdo do site), `regras.js` (instruções, respostas fixas, conferência da resposta), `modelos.js` (Gemma na Cloudflare, gpt-oss-120b no Groq, cota de neurons), `responder.js` (o caminho de uma pergunta), `conteudo.js` (baixa e atualiza o conteúdo), `turnstile.js`, `perguntas.json` e `testarRespostas.js` (teste com os modelos de verdade) |
+| `assistente/` | Assistente com IA: `busca.js` (BM25 no conteúdo do site, com correção de erros de digitação ("xdrop" → xdrip, "jugluco" → juggluco, "livre" → Libre, "simbionic" → Sibionics) e app oficial primeiro: sem Juggluco/xDrip/Zukka/AndroidAPS na pergunta, as páginas desses apps contam 35%; aparelho citado (nomes da aba Grupos) no título vale 50% a mais), `regras.js` (instruções, respostas fixas, conferência da resposta), `modelos.js` (Gemma na Cloudflare, gpt-oss-120b no Groq, cota de neurons), `responder.js` (o caminho de uma pergunta), `registro.js` (o que é guardado de cada pergunta, já limpo), `conteudo.js` (baixa e atualiza o conteúdo), `turnstile.js`, `perguntas.json` e `testarRespostas.js` (teste com os modelos de verdade) |
 | `test/` | Testes (`node --test`), sem chamar serviços de fora |
 | `queries.js` | Chamadas ao Supabase |
 | `supabaseClient.js` | Cliente do Supabase (`SUPABASE_URL` decide se é desenvolvimento ou produção) |
 | `utils.js` | Validação do `x-api-key` e utilitários |
 | `preventIdleScript.js`, `keep-alive.js` | Consulta diária para o Supabase grátis não pausar |
-| `docs/*.sql` | Scripts do banco (`contadores.sql`, `faq_feedback.sql`, `limpeza.sql`, `quiz_categorias.sql`, `assistente.sql`) |
+| `docs/*.sql` | Scripts do banco (`contadores.sql`, `faq_feedback.sql`, `limpeza.sql`, `quiz_categorias.sql`, `assistente.sql`, `assistente_registro.sql`) |
 | `Dockerfile` | Imagem usada no Northflank (Node 20, `npm start`) |
 
 ## Rotas
@@ -39,8 +39,8 @@ API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br)
 | `POST /api/quiz/start-quiz`, `POST /api/quiz/submit`, `GET /api/quiz/ranking`, `GET /api/quiz/view-sessions` | Quiz (perguntas criptografadas no build do site com a mesma chave). Dois quizzes: `start-quiz` recebe `category` (`diabetes` ou `tecnologias`; sem ela, `diabetes`), a categoria fica na sessão e vai para o ranking no `submit`. `ranking?categorias=1` devolve `{ categorias: { diabetes: {daily, monthly}, tecnologias: {...} } }`; sem o parâmetro, o formato antigo |
 | `POST /api/faq/feedback` | Voto Sim/Não de uma dúvida |
 | `GET /api/faq/feedback` | Totais para o build do site gravar na coluna M da aba FAQ. Fica antes do CORS (chamada servidor a servidor) e exige o token "FAQ Feedback" da tabela `authenticator` no cabeçalho `Authorization` |
-| `POST /api/assistente` | Assistente com IA. Recebe `{ pergunta, token }` (3 a 300 caracteres; `token` do Turnstile) e devolve `{ texto, links: [{titulo, url}], grupo: {titulo, url} \| null, origem: 'fixa' \| 'ia' \| 'guiado', modelo?, categoria? }`. 400 pergunta inválida, 403 origem ou Turnstile, 429 mais de 10 perguntas em 10 min por IP, 503 sem o conteúdo do site. Cada pergunta é independente (sem histórico). Não guarda a pergunta nem o IP |
-| `POST /api/assistente/feedback` | "Isso ajudou?" do assistente: `{ ajudou: true \| false }` |
+| `POST /api/assistente` | Assistente com IA. Recebe `{ pergunta, token \| passe, anteriores? }` (3 a 300 caracteres; `token` do Turnstile ou `passe` recebido antes; `anteriores`: até 2 perguntas anteriores da conversa, só as perguntas) e devolve `{ texto, links: [{titulo, url}], grupo: {titulo, url} \| null, origem: 'fixa' \| 'ia' \| 'guiado', modelo?, categoria?, passe?, registro }`. O `passe` (`{ valor, expiraEm }`, `assistente/passe.js`) vem depois de passar pelo Turnstile e vale 30 min / 30 perguntas no mesmo IP; com ele o site não pede o "não sou um robô" de novo. Os passes ficam na memória: reiniciou o serviço, o site volta ao Turnstile. 400 pergunta inválida, 403 origem ou Turnstile, 429 mais de 10 perguntas em 10 min por IP, 503 sem o conteúdo do site. O histórico da conversa fica só na página do site. O backend guarda cada pergunta já limpa (sem e-mail, link e números longos; sem o texto em emergência e dose), sem IP e sem as anteriores, por 90 dias (`assistente/registro.js`, tabela `assistente_perguntas`); `registro` é o número aleatório dessa linha, para o voto |
+| `POST /api/assistente/feedback` | "Isso ajudou?" do assistente: `{ ajudou: true \| false, registro? }`. Soma no contador e, com o `registro`, marca o voto na pergunta guardada |
 | `GET /api/proxy` | Proxy para o "Testar meu Nightscout" quando o site da pessoa recusa CORS |
 | `GET/POST /api/nightscoutTesterUses`, `/api/incrementNightscoutTesterUses` | Contador de usos do testador |
 | `GET/POST /api/nightscoutViewerUses`, `/api/incrementNightscoutViewerUses` | Contador de usos das glicemias em tabela |
@@ -63,6 +63,7 @@ Guia completo (testes dos modelos, regras, decisões): `docs/contexto/assistente
 - Cota da Cloudflare: o gasto de neurons do dia fica na memória e para em 9.000 (o grátis é 10.000 por dia, UTC). Modelo com 401/403/404/410 fica de fora por 1 hora; com 429, pelo tempo do `retry-after`.
 - O conteúdo (`assistente-corpus.json`) é gerado no build do site e baixado ao iniciar e de 6 em 6 horas. Sem ele, a rota responde 503.
 - Contadores: `assistente_perguntas`, `assistente_fixa`, `assistente_ia_cloudflare`, `assistente_ia_groq`, `assistente_guiado`, `assistente_ajudou_sim`, `assistente_ajudou_nao` (criados por `docs/assistente.sql`).
+- Registro de uso e cotas: `docs/assistente_registro.sql` cria a tabela `assistente_perguntas` e as consultas `assistente_cota_hoje` (quanto resta hoje, em %), `assistente_uso_por_dia`, `assistente_duvidas_frequentes`, `assistente_paginas_mais_usadas` e `assistente_para_melhorar`. Ficam fechadas para a API: veja no painel do Supabase (Table Editor ou SQL Editor). Ao ligar, o backend retoma o gasto de neurons do dia guardado ali. Nos testes, injete `contar`, `registrar`, `votar` e `lerNeuronsHoje` em `criarAssistente`: o cliente do Supabase lê o `.env` e chamaria o banco de verdade.
 - Para mexer nas respostas fixas ou nas instruções: rode `npm test` e acrescente casos em `test/assistente/regras.test.js`. Os textos fixos são revisados por um admin.
 
 ## Rodar

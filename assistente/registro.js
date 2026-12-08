@@ -1,0 +1,56 @@
+// Registro de uso do assistente: uma linha por pergunta na tabela assistente_perguntas (docs/assistente_registro.sql).
+// Serve para ver as dúvidas mais comuns, o que ficou sem resposta e quanto das cotas grátis foi gasto.
+//
+// Privacidade (decisão do Rafael em 07/12/2026):
+// - sem IP, sem passe, sem nada que ligue uma pergunta a quem perguntou ou às outras perguntas da mesma pessoa;
+// - antes de guardar, tira e-mails, links e números longos (telefone, CPF, cartão do SUS);
+// - perguntas de emergência e de dose não têm o texto guardado (só a categoria);
+// - as perguntas anteriores da conversa não são guardadas (só se havia contexto);
+// - cada linha é apagada depois de 90 dias (pelo próprio banco, na função de registrar).
+
+const CATEGORIAS_SEM_TEXTO = new Set(['emergencia', 'dose']);
+const ID_VALIDO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function limparParaGuardar(texto, categoria) {
+    if (CATEGORIAS_SEM_TEXTO.has(categoria)) return null;
+    return String(texto || '')
+        .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail]')
+        .replace(/\b(?:https?:\/\/|www\.)[^\s,;]+/gi, '[link]')
+        .replace(/\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|br|app|io|me|info|dev|cloud|herokuapp|fly)(?:\.[a-z]{2})?\b[^\s,;]*/gi, '[link]')
+        // 8 ou mais dígitos, com ou sem espaço, ponto, traço, barra ou parênteses no meio (telefone, CPF, SUS)
+        .replace(/\+?\(?\d(?:[\s().\/-]*\d){7,}/g, '[número]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 300);
+}
+
+function somar(lista, fn) {
+    return lista.reduce((total, item) => total + (fn(item) || 0), 0);
+}
+
+// Monta a linha da tabela a partir do que o responder devolveu
+function montarRegistro({ id, pergunta, anteriores = [], resposta, tentativas = [], ms }) {
+    const groq = tentativas.filter(t => t.provedor === 'groq');
+    const ultimoLimite = [...groq].reverse().map(t => t.limites).find(Boolean) || null;
+    const usoTotal = lado => somar(tentativas, t => t.uso && t.uso[lado]);
+    return {
+        id,
+        pergunta: limparParaGuardar(pergunta, resposta.categoria),
+        com_contexto: anteriores.length > 0,
+        origem: resposta.origem,
+        categoria: resposta.categoria || null,
+        modelo: resposta.modelo || null,
+        paginas: (resposta.links || []).map(l => l.url),
+        tentativas: tentativas.map(t => `${t.modelo}: ${t.erro || 'ok'}`).join('; ') || null,
+        ms: Number.isFinite(ms) ? Math.round(ms) : null,
+        tokens_entrada: usoTotal('entrada'),
+        tokens_saida: usoTotal('saida'),
+        cf_neurons: Math.round(somar(tentativas, t => t.neurons) * 100) / 100,
+        groq_tokens: somar(groq, t => t.uso && t.uso.entrada + t.uso.saida),
+        groq_pedidos: groq.length,
+        groq_restante_dia: ultimoLimite ? ultimoLimite.restante : null,
+        groq_limite_dia: ultimoLimite ? ultimoLimite.limite : null
+    };
+}
+
+module.exports = { limparParaGuardar, montarRegistro, ID_VALIDO, CATEGORIAS_SEM_TEXTO };
