@@ -1,6 +1,6 @@
 // O caminho de uma pergunta: resposta fixa → busca → Gemma (Cloudflare) → gpt-oss-120b (Groq) → modo guiado.
 // A pergunta nunca vai para o log. O registro de uso (assistente/registro.js) é feito pelo controller.
-const { buscarNaConversa, normalizar, termos } = require('./busca');
+const { buscarNaConversa, normalizar, termos, termosDaPergunta } = require('./busca');
 const { SYSTEM_PROMPT, respostaFixa, montarMensagem, conferirResposta, removerLinks } = require('./regras');
 const { MODELOS, chamarModelo, neuronsGastos } = require('./modelos');
 
@@ -15,7 +15,7 @@ const GENERICAS = new Set(['grupo', 'bomba', 'sensor', 'geral', 'vale', 'tudo', 
 
 // Grupo do aparelho citado na pergunta ("o smart perdeu o sinal" → grupo do Smart)
 function grupoDaPergunta(indice, pergunta) {
-    const daPergunta = new Set(termos(pergunta));
+    const daPergunta = new Set(termosDaPergunta(indice, pergunta).keys());
     if (!daPergunta.size) return null;
     return indice.grupos.find(g => {
         if ((g.assuntos || []).some(a => ['geral', 'vale tudo'].includes(normalizar(a).trim()))) return false;

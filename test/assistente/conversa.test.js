@@ -1,7 +1,7 @@
 // Contexto entre perguntas: o site manda até 2 perguntas anteriores da conversa (só as perguntas).
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { criarIndice, buscar, buscarNaConversa, termos } = require('../../assistente/busca');
+const { criarIndice, buscar, buscarNaConversa, termos, termosDaPergunta, distancia } = require('../../assistente/busca');
 const { responder } = require('../../assistente/responder');
 const { CotaCloudflare, Pausas } = require('../../assistente/modelos');
 const { criarAssistente, limparAnteriores } = require('../../controllers/assistenteController');
@@ -112,5 +112,122 @@ describe('rota: perguntas anteriores', () => {
         await assistente.perguntar({ body: { pergunta: 'e com o juggluco?', token: 't', anteriores: ['como conectar o smart', 'x'] } }, res);
         assert.equal(res.statusCode, 200);
         assert.deepEqual(recebidas, ['como conectar o smart']);
+    });
+});
+
+describe('erros de digitação', () => {
+    test('distância: troca, letra a mais, a menos e duas invertidas contam 1', () => {
+        assert.equal(distancia('xdrop', 'xdrip', 2), 1);
+        assert.equal(distancia('jugluco', 'juggluco', 2), 1);
+        assert.equal(distancia('xdirp', 'xdrip', 2), 1);
+        assert.equal(distancia('sibionix', 'sibionics', 2), 2);
+        assert.equal(distancia('glicose', 'xdrip', 1), 2);
+    });
+
+    test('"Como abaixar xdrop" acha a página de baixar o xDrip', () => {
+        assert.equal(buscar(indice, 'Como abaixar xdrop')[0].url, `${SITE}duvida-baixar-xdrip.html`);
+        assert.equal(buscar(indice, 'onde baicho o xdrip')[0].url, `${SITE}duvida-baixar-xdrip.html`);
+    });
+
+    test('nome do aparelho ou do app com uma ou duas letras erradas', () => {
+        assert.equal(buscar(indice, 'como usar o sibionix com o jugluco')[0].url, `${SITE}duvida-sibionics-juggluco.html`);
+        assert.equal(buscar(indice, 'passar o smart pro juguluco')[0].url, `${SITE}duvida-smart-juggluco.html`);
+    });
+
+    test('nomes escritos como se fala ou separados', () => {
+        assert.ok(termos('como instala o x drip').includes('xdrip'));
+        assert.ok(termos('o que é o naitscout').includes('nightscout'));
+        assert.ok(termos('android aps').includes('androidap'));
+        assert.ok(termos('meu livre 2 perdeu o sinal').includes('libre'));
+        assert.ok(!termos('o celular está sem espaço livre').includes('libre'));
+        for (const nome of ['simbionic', 'simbionix', 'sinbionics', 'sibionix', 'Simbionics']) {
+            assert.ok(termos(`meu ${nome} perdeu o sinal`).includes('sibionic'), nome);
+        }
+    });
+
+    test('"abaixar a glicose" não vira baixar; "abaixar o app" vira', () => {
+        assert.ok(!termos('como abaixar a glicose').includes('baix'));
+        assert.ok(termos('como abaixar o app').includes('baix'));
+    });
+
+    test('palavra que existe no site não é trocada; parecida com palavra vazia sai; curta não é corrigida', () => {
+        assert.deepEqual([...termosDaPergunta(indice, 'xdrip')], [['xdrip', 1]]);
+        assert.equal(termosDaPergunta(indice, 'comoo').size, 0);
+        assert.equal(termosDaPergunta(indice, 'xdip').size, 0);
+        assert.deepEqual(buscar(indice, 'receita de bolo de cenoura'), []);
+    });
+
+    test('a palavra corrigida vale um pouco menos que a escrita certa', () => {
+        assert.deepEqual([...termosDaPergunta(indice, 'xdrop')], [['xdrip', 0.8]]);
+    });
+
+    test('modo guiado: o grupo do aparelho é achado mesmo com o nome errado', async () => {
+        const f = fetchFalso({ cloudflare: () => resposta(500, {}), groq: () => resposta(500, {}) });
+        const { resposta: r } = await responder('meu sibionix perdeu o sinal', { indice, cota: new CotaCloudflare(), pausas: new Pausas(), env: ENV, fetchImpl: f, anteriores: [] });
+        assert.equal(r.origem, 'guiado');
+        assert.equal(r.grupo.url, `${SITE}grupo-sibionics`);
+    });
+});
+
+describe('app oficial primeiro', () => {
+    const OFICIAL = {
+        versao: 'oficial',
+        site: SITE,
+        grupos: [
+            { titulo: 'Tecnologias no Diabetes 2', url: `${SITE}grupo-geral`, assuntos: ['Geral'] },
+            { titulo: 'Sibionics', url: `${SITE}grupo-sibionics`, assuntos: ['Sibionics'] },
+            { titulo: 'xDrip / Zukka', url: `${SITE}grupo-xdrip`, assuntos: ['xDrip'] }
+        ],
+        trechos: [
+            { tipo: 'faq', titulo: 'Como usar o Sibionics com o Juggluco?', url: `${SITE}duvida-usar-sibionics-juggluco.html`, texto: 'Resposta: no Juggluco, escaneie o QR code do Sibionics para usar.', links: [], busca: 'Sibionics Juggluco' },
+            { tipo: 'faq', titulo: 'Qual aplicativo usar com o meu sensor?', url: `${SITE}duvida-aplicativo-usar-sensor.html`, texto: 'Resposta: durante o prazo, use o app oficial de cada sensor. Sibionics: app SIBIONICS.', links: [], busca: 'qual app, Sibionics' },
+            { tipo: 'tutorial', titulo: 'Como aplicar o sensor e configurar o aplicativo SIBIONICS', url: `${SITE}item-tutorial-sibionics.html#sibionics-oficial`, texto: 'Vídeo: aplicar o Sibionics e iniciar no app oficial.', links: [], busca: 'Sibionics' },
+            { tipo: 'tutorial', titulo: 'Enviando glicose do Sibionics para o xDrip usando o Juggluco', url: `${SITE}item-tutorial-sibionics.html#sibionics-juggluco-1`, texto: 'Vídeo: Sibionics no Juggluco e do Juggluco para o xDrip.', links: [], busca: 'Sibionics' },
+            { tipo: 'ferramenta', titulo: 'QR Code do Sibionics', url: `${SITE}gerador-qr-code-juggluco-sibionics.html`, texto: 'Gera o QR code do Sibionics.', links: [], busca: 'Sibionics' },
+            { tipo: 'faq', titulo: 'O que fazer com a glicose baixa à noite?', url: `${SITE}duvida-baixa-noite.html`, texto: 'Resposta: siga o plano da equipe de saúde.', links: [], busca: '' },
+            // outros assuntos, para "Sibionics" e "usar" serem tão comuns quanto no site (cerca de 15% das páginas)
+            ...Array.from({ length: 30 }, (_, i) => ({
+                tipo: 'faq', titulo: `Outra dúvida ${i}`, url: `${SITE}duvida-outra-${i}.html`, links: [], busca: '',
+                texto: i < 3 ? 'Resposta: vale para Libre, Sibionics e Smart.' : i < 8 ? 'Resposta: dá para usar assim.' : 'Resposta: bomba de insulina e relógio.'
+            }))
+        ]
+    };
+    const ind = criarIndice(OFICIAL);
+    const primeira = (q, opcoes) => buscar(ind, q, opcoes)[0].url;
+
+    test('sem citar outro app, vem primeiro o app oficial', () => {
+        for (const q of ['como usar o sibionics', 'como usar o simbionix']) {
+            const urls = buscar(ind, q).map(t => t.url);
+            assert.equal(urls[0], `${SITE}duvida-aplicativo-usar-sensor.html`, q);
+            assert.ok(urls.includes(`${SITE}item-tutorial-sibionics.html#sibionics-oficial`), q);
+        }
+    });
+
+    test('quem cita o Juggluco ou o xDrip recebe o Juggluco', () => {
+        assert.equal(primeira('como usar o sibionics com o juggluco'), `${SITE}duvida-usar-sibionics-juggluco.html`);
+        assert.equal(primeira('como passar o sibionics para o xdrip'), `${SITE}item-tutorial-sibionics.html#sibionics-juggluco-1`);
+    });
+
+    test('o Juggluco citado numa pergunta anterior da conversa também vale', () => {
+        assert.equal(primeira('e como usar o sibionics?', { contexto: 'baixei o juggluco' }), `${SITE}duvida-usar-sibionics-juggluco.html`);
+    });
+
+    test('o app de fora é reconhecido também pelo endereço da página', () => {
+        assert.ok(ind.trechos.find(t => t.titulo === 'QR Code do Sibionics').appDeFora);
+        assert.ok(!ind.trechos.find(t => t.titulo.startsWith('Como aplicar')).appDeFora);
+    });
+
+    test('os aparelhos vêm da aba Grupos, sem o grupo geral e sem os apps', () => {
+        assert.deepEqual([...ind.aparelhos], ['sibionic']);
+    });
+});
+
+describe('raiz das palavras', () => {
+    test('desconectou, desconectado e desconectar se encontram; "instalado" também guarda a forma inteira', () => {
+        assert.ok(termos('desconectou').includes('desconect'));
+        assert.ok(termos('desconectado').includes('desconect'));
+        assert.ok(termos('desconectar').includes('desconect'));
+        assert.deepEqual(termos('instalado'), ['instal', 'instalad']);
+        assert.deepEqual(termos('perdeu'), ['perd']);
     });
 });
