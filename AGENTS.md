@@ -21,7 +21,7 @@ API do site [tecnologiasnodiabetes.com.br](https://tecnologiasnodiabetes.com.br)
 | --- | --- |
 | `index.js` | Express 5: CORS, limites por IP, rotas |
 | `controllers/` | `viewsController` (acessos), `quizController`, `faqController`, `proxyController`, `nightscoutTesterController`, `nightscoutViewerController`, `assistenteController` |
-| `assistente/` | Assistente com IA: `busca.js` (BM25 no conteúdo do site), `regras.js` (instruções, respostas fixas, conferência da resposta), `modelos.js` (Gemma na Cloudflare, gpt-oss-120b no Groq, cota de neurons), `responder.js` (o caminho de uma pergunta), `registro.js` (o que é guardado de cada pergunta, já limpo), `conteudo.js` (baixa e atualiza o conteúdo), `turnstile.js`, `perguntas.json` e `testarRespostas.js` (teste com os modelos de verdade) |
+| `assistente/` | Assistente com IA: `busca.js` (BM25 no conteúdo do site, com correção de erros de digitação ("xdrop" → xdrip, "jugluco" → juggluco, "livre" → Libre, "simbionic" → Sibionics) e app oficial primeiro: sem Juggluco/xDrip/Zukka/AndroidAPS na pergunta, as páginas desses apps contam 35%; aparelho citado (nomes da aba Grupos) no título vale 50% a mais), `regras.js` (instruções, respostas fixas, conferência da resposta), `modelos.js` (Gemma na Cloudflare, gpt-oss-120b no Groq, cota de neurons), `responder.js` (o caminho de uma pergunta), `registro.js` (o que é guardado de cada pergunta, já limpo), `conteudo.js` (baixa e atualiza o conteúdo), `turnstile.js`, `perguntas.json` e `testarRespostas.js` (teste com os modelos de verdade) |
 | `test/` | Testes (`node --test`), sem chamar serviços de fora |
 | `queries.js` | Chamadas ao Supabase |
 | `supabaseClient.js` | Cliente do Supabase (`SUPABASE_URL` decide se é desenvolvimento ou produção) |
