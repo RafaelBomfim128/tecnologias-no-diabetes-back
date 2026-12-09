@@ -354,7 +354,7 @@ describe('conversa com pergunta de volta', () => {
         const f = fetchFalso({ cloudflare: () => respostaModelo('PERGUNTA: Qual é o seu sensor?\n- Libre\n- Smart') });
         const { resposta: r } = await responder('deu erro', opcoes(f, { ultima: { texto: 'Calibre com a seta reta.', pedeContexto: false } }));
         assert.equal(r.pedeContexto, true);
-        assert.match(JSON.parse(f.de('cloudflare')[0].corpo).messages[0].content, /Comece essa resposta com "PERGUNTA:"/);
+        assert.match(JSON.parse(f.de('cloudflare')[0].corpo).messages[0].content, /começando com "PERGUNTA:"/);
     });
 });
 
