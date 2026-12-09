@@ -1,7 +1,14 @@
-// O caminho de uma pergunta: resposta fixa → busca → Gemma (Cloudflare) → gpt-oss-120b (Groq) → modo guiado.
+// O caminho de uma pergunta: resposta fixa → pedir onde aparece o erro → busca → Gemma (Cloudflare) →
+// gpt-oss-120b (Groq) → modo guiado. Com "geral": resposta fixa → Gemma → Groq, sem os trechos (responderGeral).
 // A pergunta nunca vai para o log. O registro de uso (assistente/registro.js) é feito pelo controller.
+// "pedeContexto: true" na resposta: o assistente devolveu uma pergunta (falta saber o aparelho, o app ou onde
+// o erro aparece). O site mostra só o texto, sem "Isso ajudou?" e sem o botão do grupo.
+// "podeGeral: true": a IA não citou página do site; o site oferece "Ver uma resposta geral" (responderGeral).
 const { buscarNaConversa, normalizar, termos, termosDaPergunta } = require('./busca');
-const { SYSTEM_PROMPT, respostaFixa, montarMensagem, conferirResposta, removerLinks } = require('./regras');
+const {
+    SYSTEM_PROMPT, SYSTEM_PROMPT_GERAL, CONFERENCIAS_GERAL, respostaFixa, pedirOndeAparece, lerPedidoDeContexto,
+    temRespostaGeral, semRespostaGeral, montarMensagem, montarMensagemGeral, conferirResposta, removerLinks
+} = require('./regras');
 const { MODELOS, chamarModelo, neuronsGastos } = require('./modelos');
 
 const MAX_LINKS = 3;
@@ -47,6 +54,13 @@ function botoes(paginas) {
     return paginas.map(t => ({ titulo: t.titulo, url: t.url }));
 }
 
+// O código de erro aparece em alguma página do site? Então a busca acha a página e a IA responde direto,
+// sem a pergunta "onde aparece esse erro?" (vale quando o FAQ ganhar, por exemplo, o erro 502 do Nightscout).
+function codigoNoSite(indice, codigo) {
+    const re = new RegExp(`\\b${codigo}\\b`);
+    return indice.trechos.some(t => t.tipo !== 'grupo' && re.test(`${t.titulo} ${t.texto}`.replace(/https?:\/\/\S+/g, '')));
+}
+
 function semGrupo(grupo) {
     return grupo ? { titulo: grupo.titulo, url: grupo.url } : null;
 }
@@ -75,10 +89,16 @@ function modoGuiado(indice, trechos, pergunta = '', anteriores = []) {
 // Devolve { resposta, tentativas }. "resposta" vai para o site; "tentativas" só para o log.
 // "anteriores": até 2 perguntas anteriores da conversa (só as perguntas, não as respostas), para entender
 // continuações como "e com o Juggluco?". A resposta fixa olha só a pergunta atual.
-async function responder(pergunta, { indice, cota, pausas, env = process.env, fetchImpl = fetch, modelos = MODELOS, anteriores = [] }) {
+// "geral": a pessoa tocou em "Ver uma resposta geral" (responderGeral). A resposta fixa vale também aí.
+async function responder(pergunta, { indice, cota, pausas, env = process.env, fetchImpl = fetch, modelos = MODELOS, anteriores = [], geral = false }) {
     const fixa = respostaFixa(pergunta);
     if (fixa) {
         return { resposta: { texto: fixa.resposta, links: [], grupo: null, origem: 'fixa', categoria: fixa.categoria }, tentativas: [] };
+    }
+    if (geral) return responderGeral(pergunta, { indice, cota, pausas, env, fetchImpl, modelos, anteriores });
+    const onde = pedirOndeAparece(pergunta, anteriores);
+    if (onde && !codigoNoSite(indice, onde.codigo)) {
+        return { resposta: { texto: onde.resposta, links: [], grupo: null, origem: 'fixa', categoria: onde.categoria, pedeContexto: true }, tentativas: [] };
     }
 
     const trechos = buscarNaConversa(indice, pergunta, anteriores);
@@ -86,8 +106,41 @@ async function responder(pergunta, { indice, cota, pausas, env = process.env, fe
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: montarMensagem(pergunta, trechos, indice.grupos, anteriores) }
     ];
-    const tentativas = [];
+    const { texto, modelo, conferencia, tentativas } = await tentarModelos(mensagens, { indice, cota, pausas, env, fetchImpl, modelos });
+    if (!texto) return { resposta: modoGuiado(indice, trechos, pergunta, anteriores), tentativas };
 
+    const pedido = lerPedidoDeContexto(texto);
+    if (pedido.pede && pedido.texto) {
+        return {
+            resposta: {
+                texto: removerLinks(pedido.texto, conferencia.inventados),
+                links: [],
+                grupo: null,
+                origem: 'ia',
+                modelo,
+                categoria: 'pedir_contexto',
+                pedeContexto: true
+            },
+            tentativas
+        };
+    }
+    const paginas = paginasCitadas(indice, conferencia.urls);
+    const resposta = {
+        texto: removerLinks(texto, conferencia.inventados),
+        links: botoes(paginas),
+        grupo: semGrupo(grupoIndicado(indice, pergunta, paginas, conferencia.urls, anteriores)),
+        origem: 'ia',
+        modelo
+    };
+    // Sem página citada, normalmente o site não tem a resposta: o site oferece "Ver uma resposta geral"
+    if (!paginas.length && geralLigada(env) && temRespostaGeral(pergunta, anteriores)) resposta.podeGeral = true;
+    return { resposta, tentativas };
+}
+
+// Tenta os modelos em ordem (Gemma → Groq). Falha, cota ou resposta descartada pela conferência: vai para o próximo.
+// Devolve { texto, modelo, conferencia, tentativas }; sem nenhuma resposta boa, só { tentativas }.
+async function tentarModelos(mensagens, { indice, cota, pausas, env, fetchImpl, modelos, extras = [] }) {
+    const tentativas = [];
     for (const modelo of modelos) {
         if (pausas.pausado(modelo.nome)) {
             tentativas.push({ modelo: modelo.nome, erro: 'pausado' });
@@ -107,26 +160,55 @@ async function responder(pergunta, { indice, cota, pausas, env = process.env, fe
             tentativas.push({ modelo: modelo.nome, erro: r.erro, ms: r.ms, ...gasto });
             continue;
         }
-        const conferencia = conferirResposta(r.texto, indice.linksPermitidos);
+        const conferencia = conferirResposta(r.texto, indice.linksPermitidos, extras);
         if (conferencia.bloqueada) {
             tentativas.push({ modelo: modelo.nome, erro: `descartada (${conferencia.alertas.join(', ')})`, ms: r.ms, ...gasto });
             continue;
         }
         tentativas.push({ modelo: modelo.nome, ms: r.ms, alertas: conferencia.alertas, ...gasto });
-        const paginas = paginasCitadas(indice, conferencia.urls);
-        return {
-            resposta: {
-                texto: removerLinks(r.texto, conferencia.inventados),
-                links: botoes(paginas),
-                grupo: semGrupo(grupoIndicado(indice, pergunta, paginas, conferencia.urls, anteriores)),
-                origem: 'ia',
-                modelo: modelo.nome
-            },
-            tentativas
-        };
+        return { texto: r.texto, modelo: modelo.nome, conferencia, tentativas };
     }
-
-    return { resposta: modoGuiado(indice, trechos, pergunta, anteriores), tentativas };
+    return { tentativas };
 }
 
-module.exports = { responder, modoGuiado, grupoIndicado, grupoDaPergunta, paginasCitadas };
+// Resposta geral ligada? ASSISTENTE_RESPOSTA_GERAL=0 no Northflank desliga sem mexer no código
+// (o botão some do site e pedidos que chegarem recebem o texto de "sem resposta geral").
+function geralLigada(env) {
+    return String((env && env.ASSISTENTE_RESPOSTA_GERAL) || '').trim() !== '0';
+}
+
+const TEXTO_SEM_GERAL = 'Não tenho uma resposta geral segura para isso. Pergunte no grupo do WhatsApp: outras famílias e os admins ajudam.';
+const TEXTO_TEMA_SEM_GERAL = 'Bomba, insulina, alarmes, AndroidAPS e tratamento dependem do aparelho e de cada criança, então o assistente não dá resposta geral sobre esses assuntos. Pergunte no grupo do WhatsApp: outras famílias e os admins ajudam.';
+const TEXTO_GERAL_FORA = 'Não consegui montar uma resposta geral agora. Pergunte no grupo do WhatsApp: outras famílias e os admins ajudam.';
+
+// "Ver uma resposta geral": a IA responde com o que sabe, sem os trechos do site.
+// Sai com "geral: true" e categoria "conhecimento_geral"; o site mostra num cartão com aviso.
+// Quando não há resposta geral (assunto de fora, a IA não sabe, desligada), categoria "geral_sem_resposta".
+async function responderGeral(pergunta, { indice, cota, pausas, env, fetchImpl, modelos, anteriores }) {
+    const grupo = semGrupo(grupoIndicado(indice, pergunta, [], [], anteriores));
+    const semResposta = (texto, extra = {}) => ({ texto, links: [], grupo, origem: 'fixa', categoria: 'geral_sem_resposta', ...extra });
+    if (!geralLigada(env)) return { resposta: semResposta(TEXTO_SEM_GERAL), tentativas: [] };
+    if (!temRespostaGeral(pergunta, anteriores)) return { resposta: semResposta(TEXTO_TEMA_SEM_GERAL), tentativas: [] };
+
+    const mensagens = [
+        { role: 'system', content: SYSTEM_PROMPT_GERAL },
+        { role: 'user', content: montarMensagemGeral(pergunta, anteriores) }
+    ];
+    const { texto, modelo, conferencia, tentativas } = await tentarModelos(mensagens, { indice, cota, pausas, env, fetchImpl, modelos, extras: CONFERENCIAS_GERAL });
+    if (!texto) return { resposta: semResposta(TEXTO_GERAL_FORA, { origem: 'guiado' }), tentativas };
+    if (semRespostaGeral(texto)) return { resposta: semResposta(TEXTO_SEM_GERAL, { origem: 'ia', modelo }), tentativas };
+    return {
+        resposta: {
+            texto: removerLinks(texto, conferencia.inventados),
+            links: [],
+            grupo,
+            origem: 'ia',
+            modelo,
+            categoria: 'conhecimento_geral',
+            geral: true
+        },
+        tentativas
+    };
+}
+
+module.exports = { responder, modoGuiado, grupoIndicado, grupoDaPergunta, paginasCitadas, geralLigada };

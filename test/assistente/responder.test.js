@@ -132,6 +132,68 @@ describe('responder', () => {
         assert.equal(f.de('cloudflare').length, 0);
     });
 
+    test('código de erro sem dizer onde: pergunta onde aparece, sem chamar a IA', async () => {
+        const f = fetchFalso({});
+        const { resposta: r, tentativas } = await responder('Esse erro 502 refere a que?', opcoes(f));
+        assert.equal(r.origem, 'fixa');
+        assert.equal(r.categoria, 'pedir_contexto');
+        assert.equal(r.pedeContexto, true);
+        assert.match(r.texto, /Onde aparece esse erro 502\?/);
+        assert.deepEqual(r.links, []);
+        assert.equal(r.grupo, null);
+        assert.equal(f.chamadas.length, 0);
+        assert.deepEqual(tentativas, []);
+    });
+
+    test('a resposta à pergunta de volta vai para a IA, com a pergunta anterior junto', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        const { resposta: r } = await responder('no nightscout', opcoes(f, { anteriores: ['Esse erro 502 refere a que?'] }));
+        assert.equal(r.origem, 'ia');
+        assert.equal(r.pedeContexto, undefined);
+        assert.match(JSON.parse(f.de('cloudflare')[0].corpo).messages[1].content, /Esse erro 502 refere a que\?/);
+    });
+
+    test('código de erro que o site explica: vai direto para a busca e a IA', async () => {
+        const comErro = criarIndice({
+            ...CONTEUDO,
+            trechos: [...CONTEUDO.trechos, {
+                tipo: 'faq', titulo: 'O que é o erro 502?', url: `${SITE}duvida-erro-502.html`,
+                texto: 'Resposta: O erro 502 aparece quando o servidor não responde.', links: [], busca: ''
+            }]
+        });
+        const f = fetchFalso({ cloudflare: () => respostaModelo(`O servidor não respondeu.\nVeja: ${SITE}duvida-erro-502.html`) });
+        const { resposta: r } = await responder('Esse erro 502 refere a que?', opcoes(f, { indice: comErro }));
+        assert.equal(r.origem, 'ia');
+        assert.equal(r.pedeContexto, undefined);
+        assert.deepEqual(r.links, [{ titulo: 'O que é o erro 502?', url: `${SITE}duvida-erro-502.html` }]);
+    });
+
+    test('a IA devolve uma pergunta: sai sem a marca, sem botões e sem grupo', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo('PERGUNTA: Qual é a sua bomba: Medtrum ou Medtronic?') });
+        const { resposta: r, tentativas } = await responder('dá para ver a glicemia da bomba no apple watch?', opcoes(f));
+        assert.deepEqual(r, {
+            texto: 'Qual é a sua bomba: Medtrum ou Medtronic?',
+            links: [],
+            grupo: null,
+            origem: 'ia',
+            modelo: 'gemma',
+            categoria: 'pedir_contexto',
+            pedeContexto: true
+        });
+        assert.equal(tentativas.length, 1);
+        assert.equal(f.de('groq').length, 0);
+    });
+
+    test('pergunta da IA com palavra proibida também é descartada', async () => {
+        const f = fetchFalso({
+            cloudflare: () => respostaModelo('PERGUNTA: Você quer fazer o reset do sensor?'),
+            groq: () => respostaModelo(BOA)
+        });
+        const { resposta: r } = await responder('o sensor parou, e agora?', opcoes(f));
+        assert.equal(r.modelo, 'groq');
+        assert.equal(r.pedeContexto, undefined);
+    });
+
     test('a pergunta não guarda o histórico: cada uma é independente', async () => {
         const f = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
         await responder('como calibrar o sensor', opcoes(f));
@@ -162,5 +224,100 @@ describe('modelos', () => {
     test('tira o raciocínio <think> da resposta', () => {
         assert.equal(tirarRaciocinio('<think>pensando</think>\nResposta'), 'Resposta');
         assert.equal(tirarRaciocinio('sobra do raciocínio</think>Resposta'), 'Resposta');
+    });
+});
+
+describe('resposta geral', () => {
+    const SEM_PAGINA = 'Não encontrei isso no site. Pergunte no grupo: https://tecnologiasnodiabetes.com.br/grupo-geral';
+    const GERAL = 'O erro 500 costuma ser um problema no servidor onde o Nightscout está.\n1. Abra o painel da hospedagem.\n2. Confira se o serviço está ligado.';
+
+    test('a IA não citou página do site: a resposta oferece a resposta geral', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(SEM_PAGINA) });
+        const { resposta: r } = await responder('o que pode ser erro 500 no nightscout?', opcoes(f));
+        assert.equal(r.origem, 'ia');
+        assert.deepEqual(r.links, []);
+        assert.equal(r.podeGeral, true);
+    });
+
+    test('não oferece quando a resposta cita página, quando o assunto fica de fora ou quando está desligada', async () => {
+        const comPagina = await responder('como calibrar o sensor', opcoes(fetchFalso({ cloudflare: () => respostaModelo(BOA) })));
+        assert.equal(comPagina.resposta.podeGeral, undefined);
+        const bomba = await responder('dá para ver a bomba no apple watch?', opcoes(fetchFalso({ cloudflare: () => respostaModelo(SEM_PAGINA) })));
+        assert.equal(bomba.resposta.podeGeral, undefined);
+        const desligada = await responder('o que pode ser erro 500 no nightscout?', opcoes(fetchFalso({ cloudflare: () => respostaModelo(SEM_PAGINA) }), { env: { ...ENV, ASSISTENTE_RESPOSTA_GERAL: '0' } }));
+        assert.equal(desligada.resposta.podeGeral, undefined);
+    });
+
+    test('com "geral": a IA recebe as instruções da resposta geral, sem os trechos, e a resposta vem marcada', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(`${GERAL}\nVeja: https://exemplo.com/ajuda`) });
+        const { resposta: r, tentativas } = await responder('o que pode ser erro 500 no nightscout?', opcoes(f, { geral: true, anteriores: ['meu nightscout parou'] }));
+        assert.deepEqual(r, {
+            texto: GERAL,
+            links: [],
+            grupo: { titulo: 'Tecnologias no Diabetes 2', url: `${SITE}grupo-geral` },
+            origem: 'ia',
+            modelo: 'gemma',
+            categoria: 'conhecimento_geral',
+            geral: true
+        });
+        assert.equal(tentativas.length, 1);
+        const mensagens = JSON.parse(f.de('cloudflare')[0].corpo).messages;
+        assert.match(mensagens[0].content, /a pessoa pediu uma resposta geral/);
+        assert.doesNotMatch(mensagens[1].content, /TRECHOS/);
+        assert.match(mensagens[1].content, /- meu nightscout parou[\s\S]*PERGUNTA: o que pode ser erro 500 no nightscout\?$/);
+    });
+
+    test('com "geral", a resposta fixa continua valendo e não chama a IA', async () => {
+        const f = fetchFalso({});
+        const { resposta: r } = await responder('como resetar o sensor?', opcoes(f, { geral: true }));
+        assert.equal(r.categoria, 'prazo_do_sensor');
+        assert.equal(f.chamadas.length, 0);
+    });
+
+    test('com "geral", bomba, insulina e alarmes não vão para a IA', async () => {
+        const f = fetchFalso({});
+        const { resposta: r } = await responder('dá para ver a glicemia da bomba no apple watch?', opcoes(f, { geral: true }));
+        assert.equal(r.origem, 'fixa');
+        assert.equal(r.categoria, 'geral_sem_resposta');
+        assert.equal(r.geral, undefined);
+        assert.match(r.texto, /Pergunte no grupo/);
+        assert.equal(f.chamadas.length, 0);
+    });
+
+    test('com "geral" desligada (ASSISTENTE_RESPOSTA_GERAL=0), não chama a IA', async () => {
+        const f = fetchFalso({});
+        const { resposta: r } = await responder('o que pode ser erro 500 no nightscout?', opcoes(f, { geral: true, env: { ...ENV, ASSISTENTE_RESPOSTA_GERAL: '0' } }));
+        assert.equal(r.categoria, 'geral_sem_resposta');
+        assert.equal(f.chamadas.length, 0);
+    });
+
+    test('a IA diz SEM_RESPOSTA: texto de "sem resposta geral", com o grupo', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo('SEM_RESPOSTA') });
+        const { resposta: r } = await responder('qual o melhor sensor?', opcoes(f, { geral: true }));
+        assert.equal(r.origem, 'ia');
+        assert.equal(r.categoria, 'geral_sem_resposta');
+        assert.equal(r.geral, undefined);
+        assert.match(r.texto, /Não tenho uma resposta geral segura/);
+        assert.ok(r.grupo);
+        assert.equal(f.de('groq').length, 0);
+    });
+
+    test('resposta geral que fala de insulina é descartada e vai para o próximo modelo', async () => {
+        const f = fetchFalso({
+            cloudflare: () => respostaModelo('Confira a insulina ativa no Nightscout.'),
+            groq: () => respostaModelo(GERAL)
+        });
+        const { resposta: r, tentativas } = await responder('o que pode ser erro 500 no nightscout?', opcoes(f, { geral: true }));
+        assert.equal(r.modelo, 'groq');
+        assert.equal(r.geral, true);
+        assert.match(tentativas[0].erro, /descartada \(.*tratamento/);
+    });
+
+    test('todos os modelos falham: avisa e indica o grupo', async () => {
+        const f = fetchFalso({ cloudflare: () => resposta(500, {}), groq: () => resposta(500, {}) });
+        const { resposta: r } = await responder('o que pode ser erro 500 no nightscout?', opcoes(f, { geral: true }));
+        assert.equal(r.origem, 'guiado');
+        assert.equal(r.categoria, 'geral_sem_resposta');
+        assert.match(r.texto, /Não consegui montar uma resposta geral/);
     });
 });

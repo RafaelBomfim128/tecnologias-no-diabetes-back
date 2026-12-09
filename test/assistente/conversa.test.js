@@ -231,3 +231,30 @@ describe('raiz das palavras', () => {
         assert.deepEqual(termos('perdeu'), ['perd']);
     });
 });
+
+describe('rota: resposta geral', () => {
+    test('passa "geral" só quando vem true', async () => {
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
+        await conteudo.atualizar();
+        const recebidas = [];
+        const assistente = criarAssistente({
+            conteudo,
+            contar: async () => {},
+            registrar: async () => {},
+            votar: async () => {},
+            lerNeuronsHoje: async () => null,
+            verificarOrigem: () => true,
+            turnstile: async () => ({ ok: true }),
+            responderImpl: async (pergunta, opcoes) => {
+                recebidas.push(opcoes.geral);
+                return { resposta: { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'gemma' }, tentativas: [] };
+            },
+            env: {}
+        });
+        const res = () => ({ status(c) { this.statusCode = c; return this; }, json(c) { this.corpo = c; return this; } });
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't', geral: true } }, res());
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't', geral: 'sim' } }, res());
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't' } }, res());
+        assert.deepEqual(recebidas, [true, false, false]);
+    });
+});

@@ -6,7 +6,7 @@
 
 insert into public.contadores (nome)
 values ('assistente_perguntas'),      -- todas as perguntas respondidas
-       ('assistente_fixa'),           -- respondidas com texto fixo (emergência, dose, prazo, compra, AndroidAPS, política)
+       ('assistente_fixa'),           -- respondidas com texto fixo (emergência, dose, prazo, compra, AndroidAPS, política; e, desde 09/12/2026, "onde aparece esse erro?")
        ('assistente_ia_cloudflare'),  -- respondidas pelo Gemma 4 (Cloudflare)
        ('assistente_ia_groq'),        -- respondidas pelo gpt-oss-120b (Groq)
        ('assistente_guiado'),         -- sem IA: cotas acabaram ou modelos falharam; mostrou só os links

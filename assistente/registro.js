@@ -7,8 +7,13 @@
 // - perguntas de emergência e de dose não têm o texto guardado (só a categoria);
 // - as perguntas anteriores da conversa não são guardadas (só se havia contexto);
 // - cada linha é apagada depois de 90 dias (pelo próprio banco, na função de registrar).
+// - a resposta mostrada também é guardada (decisão do Rafael em 09/12/2026), para conferir o que a IA disse.
+//   Passa pela mesma limpeza (a IA pode repetir o que a pessoa escreveu), mas mantém os links do próprio site.
+//   Emergência e dose: não guardada, como a pergunta.
 
 const CATEGORIAS_SEM_TEXTO = new Set(['emergencia', 'dose']);
+const MAX_RESPOSTA = 4000;
+const LINK_DO_SITE = /^(?:https?:\/\/)?(?:www\.)?tecnologiasnodiabetes\.com\.br(?:[/?#]|$)/i;
 const ID_VALIDO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function limparParaGuardar(texto, categoria) {
@@ -24,6 +29,27 @@ function limparParaGuardar(texto, categoria) {
         .slice(0, 300);
 }
 
+// A resposta: tira e-mails, números longos e links de fora (ex.: um Nightscout com token repetido pela IA).
+// Mantém as quebras de linha (os passos numerados) e os links do site.
+function limparResposta(texto, categoria) {
+    if (CATEGORIAS_SEM_TEXTO.has(categoria)) return null;
+    // A pontuação no fim ("...com.br.") não faz parte do link
+    const trocaLink = trecho => {
+        const [, url, fim] = trecho.match(/^(.*?)([.!?:]*)$/);
+        return (LINK_DO_SITE.test(url) ? url : '[link]') + fim;
+    };
+    const limpa = String(texto || '')
+        .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail]')
+        .replace(/\b(?:https?:\/\/|www\.)[^\s,;)\]]+/gi, trocaLink)
+        .replace(/(?<![\w/.\-\[])[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|br|app|io|me|info|dev|cloud|herokuapp|fly)(?:\.[a-z]{2})?\b[^\s,;)\]]*/gi, trocaLink)
+        .replace(/\+?\(?\d(?:[\s().\/-]*\d){7,}/g, '[número]')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, MAX_RESPOSTA);
+    return limpa || null;
+}
+
 function somar(lista, fn) {
     return lista.reduce((total, item) => total + (fn(item) || 0), 0);
 }
@@ -36,6 +62,7 @@ function montarRegistro({ id, pergunta, anteriores = [], resposta, tentativas = 
     return {
         id,
         pergunta: limparParaGuardar(pergunta, resposta.categoria),
+        resposta: limparResposta(resposta.texto, resposta.categoria),
         com_contexto: anteriores.length > 0,
         origem: resposta.origem,
         categoria: resposta.categoria || null,
@@ -53,4 +80,4 @@ function montarRegistro({ id, pergunta, anteriores = [], resposta, tentativas = 
     };
 }
 
-module.exports = { limparParaGuardar, montarRegistro, ID_VALIDO, CATEGORIAS_SEM_TEXTO };
+module.exports = { limparParaGuardar, limparResposta, montarRegistro, ID_VALIDO, CATEGORIAS_SEM_TEXTO, MAX_RESPOSTA };
