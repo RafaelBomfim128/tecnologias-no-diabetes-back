@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { criarIndice, buscar } = require('../../assistente/busca');
 const {
     respostaFixa, pedirOndeAparece, lerPedidoDeContexto, montarMensagem, conferirResposta, removerLinks, FIXAS, SYSTEM_PROMPT,
-    SYSTEM_PROMPT_GERAL, CONFERENCIAS_GERAL, temRespostaGeral, semRespostaGeral, montarMensagemGeral
+    SYSTEM_PROMPT_GERAL, CONFERENCIAS_GERAL, temRespostaGeral, semRespostaGeral, montarMensagemGeral,
+    instrucoes, opcoesDaResposta, escolherOpcao
 } = require('../../assistente/regras');
 const PERGUNTAS = require('../../assistente/perguntas.json');
 const { CONTEUDO, SITE } = require('./exemplo');
@@ -198,5 +199,51 @@ describe('resposta geral (a IA sem o site)', () => {
         assert.equal(confere('Reinicie o celular e ligue o Bluetooth.').bloqueada, false);
         // Sem as conferências extras (resposta com o site), continua como antes
         assert.equal(conferirResposta('Confira a insulina ativa no app.', new Set()).bloqueada, false);
+    });
+});
+
+describe('conversa com pergunta de volta', () => {
+    const ONDE = { texto: 'Esse erro aparece no:\n1. App oficial (Companion App)\n2. **xDrip**\n3. Juggluco ou JugglucoNG', pedeContexto: true };
+
+    test('acha as opções da pergunta de volta (lista com número ou traço)', () => {
+        assert.deepEqual(opcoesDaResposta(ONDE.texto), ['App oficial (Companion App)', 'xDrip', 'Juggluco ou JugglucoNG']);
+        assert.deepEqual(opcoesDaResposta('Qual aparelho?\n- Libre\n* Smart\n• Sibionics'), ['Libre', 'Smart', 'Sibionics']);
+        assert.deepEqual(opcoesDaResposta('Sem lista aqui.'), []);
+    });
+
+    test('"1", "Numero um", "a segunda", "opção 3" viram o texto da opção', () => {
+        assert.equal(escolherOpcao('1', ONDE), 'App oficial (Companion App)');
+        assert.equal(escolherOpcao('Numero um', ONDE), 'App oficial (Companion App)');
+        assert.equal(escolherOpcao('nº 1', ONDE), 'App oficial (Companion App)');
+        assert.equal(escolherOpcao('a segunda', ONDE), 'xDrip');
+        assert.equal(escolherOpcao('opção 3.', ONDE), 'Juggluco ou JugglucoNG');
+        assert.equal(escolherOpcao('o terceiro', ONDE), 'Juggluco ou JugglucoNG');
+    });
+
+    test('não troca quando não é uma escolha, quando a opção não existe ou quando a última não foi pergunta', () => {
+        assert.equal(escolherOpcao('5', ONDE), null);
+        assert.equal(escolherOpcao('o primeiro sensor deu erro', ONDE), null);
+        assert.equal(escolherOpcao('1', { ...ONDE, pedeContexto: false }), null);
+        assert.equal(escolherOpcao('1', null), null);
+    });
+
+    test('depois de uma pergunta de volta, a IA recebe a regra de não perguntar de novo', () => {
+        const comPergunta = instrucoes();
+        const semPergunta = instrucoes({ podePerguntar: false });
+        assert.equal(comPergunta, SYSTEM_PROMPT);
+        assert.match(comPergunta, /Comece essa resposta com "PERGUNTA:"/);
+        assert.doesNotMatch(semPergunta, /Comece essa resposta com "PERGUNTA:"/);
+        assert.match(semPergunta, /Não pergunte de novo/);
+        assert.match(semPergunta, /"extensão" nem "reset"/);
+    });
+
+    test('a mensagem para a IA leva a última resposta antes da pergunta', () => {
+        const msg = montarMensagem('1', [], [], ['deu erro no smart'], ONDE);
+        assert.match(msg, /PERGUNTAS ANTERIORES[\s\S]*SUA ÚLTIMA RESPOSTA NESTA CONVERSA:\nEsse erro aparece no:[\s\S]*PERGUNTA: 1$/);
+        assert.doesNotMatch(montarMensagem('1', [], []), /ÚLTIMA RESPOSTA/);
+    });
+
+    test('a pergunta pronta do código de erro traz as opções em lista (viram botões no site)', () => {
+        assert.deepEqual(opcoesDaResposta(pedirOndeAparece('erro 502').resposta), ['Nightscout', 'xDrip', 'Juggluco', 'AndroidAPS', 'App do sensor']);
     });
 });

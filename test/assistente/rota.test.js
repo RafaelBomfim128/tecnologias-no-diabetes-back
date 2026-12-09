@@ -98,9 +98,9 @@ describe('rotas /api/assistente', () => {
         assert.deepEqual(contados.sort(), [CONTADORES.groq, CONTADORES.perguntas].sort());
     });
 
-    test('recusa pergunta curta, longa ou que não é texto', async () => {
+    test('recusa pergunta vazia, longa ou que não é texto (1 letra basta: "1" responde a uma pergunta de volta)', async () => {
         const { assistente } = await montar();
-        for (const pergunta of ['oi', 'a'.repeat(301), 123, undefined]) {
+        for (const pergunta of ['   ', 'a'.repeat(301), 123, undefined]) {
             const res = resFalsa();
             await assistente.perguntar({ body: { pergunta, token: 't' } }, res);
             assert.equal(res.statusCode, 400, String(pergunta).slice(0, 10));

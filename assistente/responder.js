@@ -6,7 +6,7 @@
 // "podeGeral: true": a IA não citou página do site; o site oferece "Ver uma resposta geral" (responderGeral).
 const { buscarNaConversa, normalizar, termos, termosDaPergunta } = require('./busca');
 const {
-    SYSTEM_PROMPT, SYSTEM_PROMPT_GERAL, CONFERENCIAS_GERAL, respostaFixa, pedirOndeAparece, lerPedidoDeContexto,
+    SYSTEM_PROMPT_GERAL, CONFERENCIAS_GERAL, instrucoes, respostaFixa, pedirOndeAparece, lerPedidoDeContexto, escolherOpcao,
     temRespostaGeral, semRespostaGeral, montarMensagem, montarMensagemGeral, conferirResposta, removerLinks
 } = require('./regras');
 const { MODELOS, chamarModelo, neuronsGastos } = require('./modelos');
@@ -87,30 +87,42 @@ function modoGuiado(indice, trechos, pergunta = '', anteriores = []) {
 }
 
 // Devolve { resposta, tentativas }. "resposta" vai para o site; "tentativas" só para o log.
-// "anteriores": até 2 perguntas anteriores da conversa (só as perguntas, não as respostas), para entender
-// continuações como "e com o Juggluco?". A resposta fixa olha só a pergunta atual.
+// "anteriores": até 5 perguntas anteriores da conversa (só as perguntas, não as respostas), para entender
+// continuações como "e com o Juggluco?". A IA recebe as 5; a busca usa só as 3 mais recentes, para um assunto
+// antigo da conversa não puxar páginas erradas. A resposta fixa olha só a pergunta atual.
 // "geral": a pessoa tocou em "Ver uma resposta geral" (responderGeral). A resposta fixa vale também aí.
-async function responder(pergunta, { indice, cota, pausas, env = process.env, fetchImpl = fetch, modelos = MODELOS, anteriores = [], geral = false }) {
+// "ultima": a última resposta que a pessoa viu ({ texto, pedeContexto }). Se ela foi uma pergunta de volta,
+// não há outra pergunta agora (no máximo uma seguida), e "1" ou "a segunda" viram o texto da opção escolhida.
+const ANTERIORES_NA_BUSCA = 3;
+
+async function responder(pergunta, { indice, cota, pausas, env = process.env, fetchImpl = fetch, modelos = MODELOS, anteriores = [], geral = false, ultima = null }) {
     const fixa = respostaFixa(pergunta);
     if (fixa) {
         return { resposta: { texto: fixa.resposta, links: [], grupo: null, origem: 'fixa', categoria: fixa.categoria }, tentativas: [] };
     }
     if (geral) return responderGeral(pergunta, { indice, cota, pausas, env, fetchImpl, modelos, anteriores });
-    const onde = pedirOndeAparece(pergunta, anteriores);
+    const jaPerguntou = !!(ultima && ultima.pedeContexto);
+    const onde = jaPerguntou ? null : pedirOndeAparece(pergunta, anteriores);
     if (onde && !codigoNoSite(indice, onde.codigo)) {
         return { resposta: { texto: onde.resposta, links: [], grupo: null, origem: 'fixa', categoria: onde.categoria, pedeContexto: true }, tentativas: [] };
     }
+    // "1" sozinho não acha nada na busca: com a opção escolhida junto, acha
+    const escolhida = escolherOpcao(pergunta, ultima);
+    const consulta = escolhida ? `${pergunta} (opção escolhida: ${escolhida})` : pergunta;
 
-    const trechos = buscarNaConversa(indice, pergunta, anteriores);
+    const trechos = buscarNaConversa(indice, consulta, anteriores.slice(-ANTERIORES_NA_BUSCA));
     const mensagens = [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: montarMensagem(pergunta, trechos, indice.grupos, anteriores) }
+        { role: 'system', content: instrucoes({ podePerguntar: !jaPerguntou }) },
+        { role: 'user', content: montarMensagem(consulta, trechos, indice.grupos, anteriores, ultima) }
     ];
-    const { texto, modelo, conferencia, tentativas } = await tentarModelos(mensagens, { indice, cota, pausas, env, fetchImpl, modelos });
-    if (!texto) return { resposta: modoGuiado(indice, trechos, pergunta, anteriores), tentativas };
+    const { texto: textoDaIA, modelo, conferencia, tentativas } = await tentarModelos(mensagens, { indice, cota, pausas, env, fetchImpl, modelos });
+    if (!textoDaIA) return { resposta: modoGuiado(indice, trechos, consulta, anteriores), tentativas };
 
+    let texto = textoDaIA;
     const pedido = lerPedidoDeContexto(texto);
-    if (pedido.pede && pedido.texto) {
+    // Pergunta de novo, logo depois de outra: sai como resposta comum (sem a marca), para não virar um interrogatório
+    if (pedido.pede && pedido.texto && jaPerguntou) texto = pedido.texto;
+    else if (pedido.pede && pedido.texto) {
         return {
             resposta: {
                 texto: removerLinks(pedido.texto, conferencia.inventados),
@@ -128,12 +140,12 @@ async function responder(pergunta, { indice, cota, pausas, env = process.env, fe
     const resposta = {
         texto: removerLinks(texto, conferencia.inventados),
         links: botoes(paginas),
-        grupo: semGrupo(grupoIndicado(indice, pergunta, paginas, conferencia.urls, anteriores)),
+        grupo: semGrupo(grupoIndicado(indice, consulta, paginas, conferencia.urls, anteriores)),
         origem: 'ia',
         modelo
     };
     // Sem página citada, normalmente o site não tem a resposta: o site oferece "Ver uma resposta geral"
-    if (!paginas.length && geralLigada(env) && temRespostaGeral(pergunta, anteriores)) resposta.podeGeral = true;
+    if (!paginas.length && geralLigada(env) && temRespostaGeral(consulta, anteriores)) resposta.podeGeral = true;
     return { resposta, tentativas };
 }
 
