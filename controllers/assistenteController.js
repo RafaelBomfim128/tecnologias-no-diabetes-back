@@ -1,6 +1,13 @@
 // Assistente com IA do site ("Pergunte ao TnD").
-//   POST /api/assistente           { pergunta, token | passe, anteriores? }  -> { texto, links, grupo, origem, modelo?, passe?, registro }
-//                                  anteriores: até 2 perguntas anteriores da conversa (só as perguntas)
+//   POST /api/assistente           { pergunta, token | passe, anteriores?, ultimaResposta?, geral?, conversa? }
+//                                  -> { texto, links, grupo, origem, modelo?, categoria?, pedeContexto?, podeGeral?, geral?, passe?, registro }
+//                                  pedeContexto: true quando a resposta é uma pergunta de volta (falta o aparelho, o app ou onde o erro aparece)
+//                                  podeGeral: true quando o site não tem a resposta; o site oferece "Ver uma resposta geral",
+//                                  que manda a mesma pergunta com geral: true (resposta da IA sem o site, com aviso)
+//                                  anteriores: até 5 perguntas anteriores da conversa (só as perguntas)
+//                                  ultimaResposta: { texto, pedeContexto } da última resposta mostrada (não é guardada)
+//                                  conversa: número aleatório que o site cria a cada conversa (só na memória da página);
+//                                  vai para o registro, para ver a conversa inteira numa linha (assistente_conversas)
 //                                  passe: entregue depois do Turnstile; vale 30 min (assistente/passe.js)
 //                                  registro: número aleatório da linha guardada, para o voto
 //   POST /api/assistente/feedback  { ajudou, registro? } -> soma no contador "Isso ajudou?" e marca o voto na pergunta
@@ -14,9 +21,11 @@ const { responder } = require('../assistente/responder');
 const { conferirTurnstile } = require('../assistente/turnstile');
 const { Passes } = require('../assistente/passe');
 
-const MIN_CARACTERES = 3;
+// 1 letra basta: a resposta a uma pergunta de volta pode ser só "1" (10/12/2026; antes eram 3)
+const MIN_CARACTERES = 1;
 const MAX_CARACTERES = 300;
-const MAX_ANTERIORES = 2;
+const MAX_ANTERIORES = 5;
+const MAX_ULTIMA_RESPOSTA = 1500;
 
 function limparTexto(valor) {
     return typeof valor === 'string' ? valor.replace(/\s+/g, ' ').trim() : '';
@@ -30,6 +39,13 @@ function textoValido(texto) {
 function limparAnteriores(valor) {
     if (!Array.isArray(valor)) return [];
     return valor.slice(-MAX_ANTERIORES).map(limparTexto).filter(textoValido);
+}
+
+// Última resposta mostrada na conversa (para a IA saber o que perguntou). Mantém as quebras de linha das opções.
+function limparUltimaResposta(valor) {
+    if (!valor || typeof valor !== 'object' || typeof valor.texto !== 'string') return null;
+    const texto = valor.texto.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_ULTIMA_RESPOSTA);
+    return texto ? { texto, pedeContexto: valor.pedeContexto === true } : null;
 }
 
 const CONTADORES = {
@@ -64,7 +80,7 @@ function criarAssistente({
 
     async function perguntar(req, res) {
         if (!verificarOrigem(req, res)) return;
-        const { pergunta, token, anteriores, passe } = req.body || {};
+        const { pergunta, token, anteriores, passe, geral, ultimaResposta, conversa: idConversa } = req.body || {};
         const texto = limparTexto(pergunta);
         if (!textoValido(texto)) {
             return res.status(400).json({ error: 'pergunta_invalida', min: MIN_CARACTERES, max: MAX_CARACTERES });
@@ -82,12 +98,12 @@ function criarAssistente({
         try {
             const inicio = Date.now();
             const conversa = limparAnteriores(anteriores);
-            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: conversa });
+            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: conversa, geral: geral === true, ultima: limparUltimaResposta(ultimaResposta) });
             const ms = Date.now() - inicio;
             somar(CONTADORES.perguntas);
             somar(resposta.origem === 'ia' ? CONTADORES[resposta.modelo] || CONTADORES.gemma : CONTADORES[resposta.origem]);
             const registro = novoId();
-            guardar(montarRegistro({ id: registro, pergunta: texto, anteriores: conversa, resposta, tentativas, ms }));
+            guardar(montarRegistro({ id: registro, conversa: idConversa, pergunta: texto, anteriores: conversa, resposta, tentativas, ms }));
             // Log sem a pergunta: só o caminho que a resposta fez
             console.log(`Assistente: ${resposta.origem}${resposta.modelo ? ` (${resposta.modelo})` : ''}${resposta.categoria ? ` [${resposta.categoria}]` : ''} em ${ms} ms` +
                 (tentativas.length ? ` | ${tentativas.map(t => `${t.modelo}: ${t.erro || 'ok'}`).join('; ')}` : ''));
@@ -128,4 +144,4 @@ function criarAssistente({
     return { perguntar, feedback, iniciar, conteudo, cota, retomarCota };
 }
 
-module.exports = { criarAssistente, limparAnteriores, CONTADORES, MIN_CARACTERES, MAX_CARACTERES, MAX_ANTERIORES };
+module.exports = { criarAssistente, limparAnteriores, limparUltimaResposta, CONTADORES, MIN_CARACTERES, MAX_CARACTERES, MAX_ANTERIORES };

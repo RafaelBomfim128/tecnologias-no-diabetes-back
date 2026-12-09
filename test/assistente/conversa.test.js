@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { criarIndice, buscar, buscarNaConversa, termos, termosDaPergunta, distancia } = require('../../assistente/busca');
 const { responder } = require('../../assistente/responder');
 const { CotaCloudflare, Pausas } = require('../../assistente/modelos');
-const { criarAssistente, limparAnteriores } = require('../../controllers/assistenteController');
+const { criarAssistente, limparAnteriores, limparUltimaResposta } = require('../../controllers/assistenteController');
 const { Conteudo } = require('../../assistente/conteudo');
 const { CONTEUDO, SITE, resposta, respostaModelo, fetchFalso, ENV } = require('./exemplo');
 
@@ -83,11 +83,12 @@ describe('responder com as perguntas anteriores', () => {
 });
 
 describe('rota: perguntas anteriores', () => {
-    test('guarda só as 2 últimas e ignora o que vier fora do formato', () => {
+    test('guarda só as 5 últimas e ignora o que vier fora do formato', () => {
         assert.deepEqual(limparAnteriores(undefined), []);
         assert.deepEqual(limparAnteriores('como calibrar'), []);
-        assert.deepEqual(limparAnteriores(['primeira pergunta', '  segunda   pergunta ', 'terceira pergunta']), ['segunda pergunta', 'terceira pergunta']);
-        assert.deepEqual(limparAnteriores(['oi', 123, 'a'.repeat(301), 'como calibrar o sensor']), ['como calibrar o sensor']);
+        assert.deepEqual(limparAnteriores(['zero', 'um', 'dois', '  tres   ', 'quatro', 'cinco']), ['um', 'dois', 'tres', 'quatro', 'cinco']);
+        assert.deepEqual(limparAnteriores([123, 'a'.repeat(301), '  ', 'como calibrar o sensor']), ['como calibrar o sensor']);
+        assert.deepEqual(limparAnteriores(['1']), ['1']);
     });
 
     test('a rota passa as anteriores limpas para a resposta', async () => {
@@ -109,9 +110,9 @@ describe('rota: perguntas anteriores', () => {
             env: {}
         });
         const res = { status(c) { this.statusCode = c; return this; }, json(c) { this.corpo = c; return this; } };
-        await assistente.perguntar({ body: { pergunta: 'e com o juggluco?', token: 't', anteriores: ['como conectar o smart', 'x'] } }, res);
+        await assistente.perguntar({ body: { pergunta: 'e com o juggluco?', token: 't', anteriores: ['como conectar o smart', 'a'.repeat(301), 'x'] } }, res);
         assert.equal(res.statusCode, 200);
-        assert.deepEqual(recebidas, ['como conectar o smart']);
+        assert.deepEqual(recebidas, ['como conectar o smart', 'x']);
     });
 });
 
@@ -229,5 +230,85 @@ describe('raiz das palavras', () => {
         assert.ok(termos('desconectar').includes('desconect'));
         assert.deepEqual(termos('instalado'), ['instal', 'instalad']);
         assert.deepEqual(termos('perdeu'), ['perd']);
+    });
+});
+
+describe('rota: resposta geral', () => {
+    test('passa "geral" só quando vem true', async () => {
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
+        await conteudo.atualizar();
+        const recebidas = [];
+        const assistente = criarAssistente({
+            conteudo,
+            contar: async () => {},
+            registrar: async () => {},
+            votar: async () => {},
+            lerNeuronsHoje: async () => null,
+            verificarOrigem: () => true,
+            turnstile: async () => ({ ok: true }),
+            responderImpl: async (pergunta, opcoes) => {
+                recebidas.push(opcoes.geral);
+                return { resposta: { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'gemma' }, tentativas: [] };
+            },
+            env: {}
+        });
+        const res = () => ({ status(c) { this.statusCode = c; return this; }, json(c) { this.corpo = c; return this; } });
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't', geral: true } }, res());
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't', geral: 'sim' } }, res());
+        await assistente.perguntar({ body: { pergunta: 'erro 500 no nightscout', token: 't' } }, res());
+        assert.deepEqual(recebidas, [true, false, false]);
+    });
+});
+
+describe('rota: última resposta da conversa', () => {
+    test('aceita { texto, pedeContexto }, mantém as linhas das opções e corta textos longos', () => {
+        assert.deepEqual(limparUltimaResposta({ texto: '  Qual?\r\n-  Libre\n\n\n\n- Smart ', pedeContexto: true }), { texto: 'Qual?\n- Libre\n\n- Smart', pedeContexto: true });
+        assert.equal(limparUltimaResposta({ texto: 'x'.repeat(2000) }).texto.length, 1500);
+        assert.equal(limparUltimaResposta({ texto: 'ok', pedeContexto: 'sim' }).pedeContexto, false);
+        for (const estranho of [undefined, null, 'texto', { texto: 3 }, { texto: '   ' }]) assert.equal(limparUltimaResposta(estranho), null);
+    });
+
+    test('a rota passa a última resposta limpa para o responder', async () => {
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
+        await conteudo.atualizar();
+        let recebida;
+        const assistente = criarAssistente({
+            conteudo, contar: async () => {}, registrar: async () => {}, votar: async () => {}, lerNeuronsHoje: async () => null,
+            verificarOrigem: () => true, turnstile: async () => ({ ok: true }),
+            responderImpl: async (pergunta, opcoes) => {
+                recebida = opcoes.ultima;
+                return { resposta: { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'gemma' }, tentativas: [] };
+            },
+            env: {}
+        });
+        const res = { status(c) { this.statusCode = c; return this; }, json(c) { this.corpo = c; return this; } };
+        await assistente.perguntar({ body: { pergunta: '1', token: 't', anteriores: ['deu erro'], ultimaResposta: { texto: 'Onde?\n- Nightscout', pedeContexto: true } } }, res);
+        assert.equal(res.statusCode, 200);
+        assert.deepEqual(recebida, { texto: 'Onde?\n- Nightscout', pedeContexto: true });
+    });
+
+    test('o número da conversa vai para o registro, não para o responder', async () => {
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl: async () => resposta(200, CONTEUDO) });
+        await conteudo.atualizar();
+        const linhas = [];
+        let opcoesRecebidas;
+        const assistente = criarAssistente({
+            conteudo, contar: async () => {}, registrar: async l => { linhas.push(l); }, votar: async () => {}, lerNeuronsHoje: async () => null,
+            verificarOrigem: () => true, turnstile: async () => ({ ok: true }),
+            responderImpl: async (pergunta, opcoes) => {
+                opcoesRecebidas = opcoes;
+                return { resposta: { texto: 'ok', links: [], grupo: null, origem: 'ia', modelo: 'gemma' }, tentativas: [] };
+            },
+            env: {}
+        });
+        const res = { status(c) { this.statusCode = c; return this; }, json(c) { this.corpo = c; return this; } };
+        const conversa = '0b6c1e2a-1111-4222-8333-944455556666';
+        await assistente.perguntar({ body: { pergunta: 'como calibrar', token: 't', conversa } }, res);
+        await new Promise(r => setImmediate(r));
+        assert.equal(res.statusCode, 200);
+        assert.equal(linhas.length, 1);
+        assert.equal(linhas[0].conversa, conversa);
+        assert.equal(opcoesRecebidas.conversa, undefined);
+        assert.equal(res.corpo.conversa, undefined);
     });
 });

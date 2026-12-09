@@ -3,17 +3,34 @@
 -- antes de publicar o backend que grava o registro (assistente/registro.js).
 -- Pode rodar mais de uma vez: não duplica nem apaga as perguntas guardadas (só recria as funções, as consultas e as descrições).
 --
--- Privacidade: sem IP e sem nada que ligue uma pergunta a quem perguntou. O backend tira e-mails, links e
+-- Privacidade: sem IP e sem nada que ligue uma pergunta a quem perguntou. As perguntas da mesma conversa ficam
+-- ligadas por um número aleatório criado pelo site a cada conversa (só na memória da página: duas visitas da
+-- mesma pessoa não se ligam). O backend tira e-mails, links e
 -- números longos antes de mandar; perguntas de emergência e dose chegam sem o texto. Cada linha é apagada
 -- depois de 90 dias. Ninguém lê a tabela pela API: só o backend grava (pelas funções) e só o painel do
 -- Supabase consulta.
 --
--- Espaço: cerca de 1 KB por pergunta. 500 perguntas por dia durante 90 dias dá uns 45 MB (o plano grátis tem 500 MB).
+-- Espaço: cerca de 2 a 3 KB por pergunta, já com a resposta (até 4.000 caracteres). 100 perguntas por dia durante
+-- 90 dias dá uns 25 MB (o plano grátis tem 500 MB por projeto). Conta em "Database Size", não em "Storage".
+--
+-- 09/12/2026: a tabela ganhou a coluna "resposta" (o texto que a pessoa viu). Basta rodar o arquivo inteiro de novo:
+-- a coluna é criada sem mexer nas perguntas que já estão guardadas.
+-- 09/12/2026: quando o assistente devolve uma pergunta (falta saber o aparelho, o app ou onde o erro aparece),
+-- a linha fica com categoria = 'pedir_contexto'. Aparece na coluna pediu_contexto de assistente_uso_por_dia.
+-- 09/12/2026: "Ver uma resposta geral" (a IA responde sem o site, com aviso) vira uma linha nova com a mesma
+-- pergunta e categoria = 'conhecimento_geral' (ou 'geral_sem_resposta', quando não houve resposta geral).
+-- Contam em respostas_gerais de assistente_uso_por_dia, aparecem em assistente_para_melhorar (o site não tem
+-- o assunto) e ficam fora de assistente_duvidas_frequentes, para a mesma pergunta não contar duas vezes.
+-- 10/12/2026: coluna "conversa" (número aleatório da conversa, criado pelo site) e a consulta pronta
+-- assistente_conversas: a conversa inteira numa linha, na ordem (pessoa, assistente, pessoa…). As perguntas de
+-- antes desta data ficam sem conversa e não aparecem nela. Basta rodar o arquivo inteiro de novo.
 
 create table if not exists public.assistente_perguntas (
     id                uuid primary key,
+    conversa          uuid,                           -- número aleatório da conversa (o mesmo em todas as perguntas dela)
     criada_em         timestamptz not null default now(),
     pergunta          text,                           -- já limpa; vazia em emergência e dose
+    resposta          text,                           -- o texto que a pessoa viu, já limpo; vazio em emergência e dose
     com_contexto      boolean not null default false, -- havia perguntas anteriores na conversa (elas não são guardadas)
     origem            text not null,                  -- fixa | ia | guiado
     categoria         text,                           -- da resposta fixa: emergencia, dose, prazo_do_sensor...
@@ -31,7 +48,13 @@ create table if not exists public.assistente_perguntas (
     ajudou            boolean                         -- "Isso ajudou?" (vazio: não votou)
 );
 
+-- Para quem já tinha a tabela antes de 09/12/2026
+alter table public.assistente_perguntas add column if not exists resposta text;
+-- Para quem já tinha a tabela antes de 10/12/2026
+alter table public.assistente_perguntas add column if not exists conversa uuid;
+
 create index if not exists assistente_perguntas_criada_em on public.assistente_perguntas (criada_em);
+create index if not exists assistente_perguntas_conversa on public.assistente_perguntas (conversa, criada_em);
 
 alter table public.assistente_perguntas enable row level security;
 revoke all on table public.assistente_perguntas from anon, authenticated;
@@ -45,11 +68,14 @@ set search_path = public
 as $$
 begin
     insert into public.assistente_perguntas (
-        id, pergunta, com_contexto, origem, categoria, modelo, paginas, tentativas, ms,
+        id, conversa, pergunta, resposta, com_contexto, origem, categoria, modelo, paginas, tentativas, ms,
         tokens_entrada, tokens_saida, cf_neurons, groq_tokens, groq_pedidos, groq_restante_dia, groq_limite_dia
     ) values (
         (p->>'id')::uuid,
+        case when p->>'conversa' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+             then (p->>'conversa')::uuid end,
         left(p->>'pergunta', 300),
+        left(p->>'resposta', 4000),
         coalesce((p->>'com_contexto')::boolean, false),
         left(coalesce(p->>'origem', '?'), 20),
         left(p->>'categoria', 40),
@@ -119,6 +145,7 @@ drop view if exists public.assistente_uso_por_dia;
 drop view if exists public.assistente_duvidas_frequentes;
 drop view if exists public.assistente_paginas_mais_usadas;
 drop view if exists public.assistente_para_melhorar;
+drop view if exists public.assistente_conversas;
 
 -- 1) Cota de hoje, em porcentagem do que ainda resta.
 --    Cloudflare: 10.000 neurons por dia (o backend para em 9.000 e passa para o Groq).
@@ -173,6 +200,8 @@ select
     count(*) filter (where origem = 'ia' and modelo = 'groq')           as ia_groq,
     count(*) filter (where origem = 'fixa')                             as respostas_fixas,
     count(*) filter (where origem = 'guiado')                           as so_links,
+    count(*) filter (where categoria = 'pedir_contexto')                as pediu_contexto,
+    count(*) filter (where categoria = 'conhecimento_geral')            as respostas_gerais,
     count(*) filter (where ajudou)                                      as ajudou_sim,
     count(*) filter (where ajudou = false)                              as ajudou_nao,
     round(sum(cf_neurons))                                              as cloudflare_neurons,
@@ -192,6 +221,8 @@ select
     to_char(max(criada_em) at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as ultima_vez
 from public.assistente_perguntas
 where pergunta is not null and criada_em > now() - interval '30 days'
+  and categoria is distinct from 'conhecimento_geral'
+  and categoria is distinct from 'geral_sem_resposta'
 group by 1
 order by vezes desc, max(criada_em) desc;
 
@@ -213,35 +244,77 @@ select
     to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as quando,
     pergunta,
     case
+        when categoria = 'conhecimento_geral' and ajudou = false then 'resposta geral (o site não tem); não ajudou'
+        when categoria = 'conhecimento_geral' then 'resposta geral (o site não tem)'
+        when categoria = 'geral_sem_resposta' then 'pediu resposta geral, mas não houve'
         when ajudou = false then 'não ajudou'
         when origem = 'guiado' then 'só links (a IA não respondeu)'
         else 'a IA não citou nenhuma página'
     end                                       as motivo,
+    resposta,
     origem,
     modelo,
-    paginas
+    paginas,
+    conversa
 from public.assistente_perguntas
 where criada_em > now() - interval '30 days'
   and pergunta is not null
-  and (ajudou = false or origem = 'guiado' or (origem = 'ia' and cardinality(paginas) = 0))
+  and categoria is distinct from 'pedir_contexto'
+  and (ajudou = false or origem = 'guiado' or (origem = 'ia' and cardinality(paginas) = 0) or categoria = 'geral_sem_resposta')
 order by criada_em desc;
+
+-- 6) Cada conversa numa linha só: a linha do tempo inteira (pessoa, assistente, pessoa…), da mais nova para a
+--    mais antiga. Para achar a conversa de uma pergunta: copie o "conversa" da linha da tabela (ou de
+--    assistente_para_melhorar) e filtre aqui por ele.
+create view public.assistente_conversas with (security_invoker = true) as
+select
+    conversa,
+    to_char(min(criada_em) at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI')  as inicio,
+    count(*)                                                                    as mensagens,
+    string_agg(
+        to_char(criada_em at time zone 'America/Sao_Paulo', 'HH24:MI') || ' Pessoa: '
+            || coalesce(pergunta, '(texto não guardado)') || E'\n'
+        || '      TnD (' || concat_ws(', ',
+                case origem when 'ia' then coalesce(modelo, 'IA') when 'fixa' then 'texto pronto' else 'só links' end,
+                case categoria
+                    when 'pedir_contexto' then 'pergunta de volta'
+                    when 'conhecimento_geral' then 'resposta geral'
+                    when 'geral_sem_resposta' then 'sem resposta geral'
+                    else categoria
+                end,
+                case when ajudou then 'ajudou' when ajudou = false then 'NÃO ajudou' end,
+                case when tentativas like '%;%' then 'caminho: ' || tentativas end
+           ) || '): '
+            || coalesce(resposta, '(não guardada)'),
+        E'\n\n' order by criada_em
+    )                                                                           as linha_do_tempo,
+    string_agg(distinct modelo, ', ')                                           as modelos,
+    count(*) filter (where categoria = 'pedir_contexto')                        as perguntas_de_volta,
+    count(*) filter (where ajudou = false)                                      as ajudou_nao
+from public.assistente_perguntas
+where conversa is not null
+group by conversa
+order by min(criada_em) desc;
 
 revoke all on public.assistente_cota_hoje           from anon, authenticated;
 revoke all on public.assistente_uso_por_dia         from anon, authenticated;
 revoke all on public.assistente_duvidas_frequentes  from anon, authenticated;
 revoke all on public.assistente_paginas_mais_usadas from anon, authenticated;
 revoke all on public.assistente_para_melhorar       from anon, authenticated;
+revoke all on public.assistente_conversas           from anon, authenticated;
 
 
 -- ===================== O que significa cada coluna =====================
 
 comment on table public.assistente_perguntas is 'Uma linha por pergunta feita ao assistente do site. Sem IP. Apagada depois de 90 dias.';
 comment on column public.assistente_perguntas.id is 'Número aleatório da pergunta. O site recebe esse número só para mandar o voto "Isso ajudou?".';
+comment on column public.assistente_perguntas.conversa is 'Número aleatório da conversa: é o mesmo em todas as perguntas de uma conversa. Criado pelo site a cada conversa, só na memória da página (não liga visitas diferentes). Vazio nas perguntas de antes de 10/12/2026. A conversa inteira fica em assistente_conversas.';
 comment on column public.assistente_perguntas.criada_em is 'Quando a pergunta foi feita (o painel mostra em UTC: 3 horas a mais que Brasília).';
 comment on column public.assistente_perguntas.pergunta is 'A pergunta, sem e-mails, links e números longos. Vazia (NULL) nas respostas fixas de emergência e de dose: o texto não é guardado.';
-comment on column public.assistente_perguntas.com_contexto is 'TRUE: a pessoa já tinha feito outra pergunta na mesma conversa (as anteriores não são guardadas).';
+comment on column public.assistente_perguntas.resposta is 'O texto que a pessoa viu, sem e-mails, números longos e links de fora do site (até 4.000 caracteres). Vazio (NULL) em emergência e dose, e nas perguntas de antes de 09/12/2026.';
+comment on column public.assistente_perguntas.com_contexto is 'TRUE: a pessoa já tinha feito outra pergunta na mesma conversa. Para ver a conversa toda, use a coluna conversa e a consulta assistente_conversas.';
 comment on column public.assistente_perguntas.origem is 'Quem respondeu: ia (Gemma ou Groq), fixa (texto pronto para assuntos proibidos ou sensíveis) ou guiado (as IAs falharam ou as cotas acabaram; mostrou só links do site).';
-comment on column public.assistente_perguntas.categoria is 'Só nas respostas fixas: emergencia, dose, prazo_do_sensor, compra_sus_plano, seguranca_androidaps ou politica.';
+comment on column public.assistente_perguntas.categoria is 'Nas respostas fixas: emergencia, dose, prazo_do_sensor, compra_sus_plano, seguranca_androidaps ou politica. pedir_contexto: o assistente devolveu uma pergunta (falta o aparelho, o app ou onde o erro aparece); pode ser fixa (código de erro sem dizer onde) ou da IA. conhecimento_geral: resposta geral da IA, sem o site (a pessoa tocou em "Ver uma resposta geral"). geral_sem_resposta: pediu resposta geral, mas o assunto fica de fora (bomba, insulina, alarmes, AndroidAPS, tratamento) ou a IA não soube.';
 comment on column public.assistente_perguntas.modelo is 'Só quando origem = ia: gemma (Cloudflare, 1ª opção) ou groq (gpt-oss-120b, 2ª opção).';
 comment on column public.assistente_perguntas.paginas is 'Páginas do site que viraram botão na resposta.';
 comment on column public.assistente_perguntas.tentativas is 'Caminho até a resposta, ex.: "gemma: cota do dia; groq: ok". Vazio nas respostas fixas.';
@@ -258,7 +331,7 @@ comment on column public.assistente_perguntas.ajudou is '"Isso ajudou?": TRUE si
 comment on view public.assistente_cota_hoje is 'Quanto resta hoje das cotas grátis das IAs, em porcentagem, e quantas perguntas houve hoje.';
 comment on column public.assistente_cota_hoje.perguntas_hoje is 'Perguntas feitas hoje (dia de Brasília).';
 comment on column public.assistente_cota_hoje.respostas_ia_hoje is 'Respondidas hoje pela IA (Gemma ou Groq).';
-comment on column public.assistente_cota_hoje.respostas_fixas_hoje is 'Respondidas hoje com texto pronto (emergência, dose, prazo do sensor, compra/SUS, AndroidAPS, política). Não gastam cota.';
+comment on column public.assistente_cota_hoje.respostas_fixas_hoje is 'Respondidas hoje com texto pronto (emergência, dose, prazo do sensor, compra/SUS, AndroidAPS, política, ou a pergunta de onde aparece um código de erro). Não gastam cota.';
 comment on column public.assistente_cota_hoje.so_links_hoje is 'Hoje, quantas vezes as duas IAs falharam ou estavam sem cota e o assistente mostrou só links do site. Se subir, a cota está acabando.';
 comment on column public.assistente_cota_hoje.cloudflare_resta_pct is 'Quanto resta da cota da Cloudflare (Gemma) hoje, em %. O backend passa para o Groq quando chega a 10%.';
 comment on column public.assistente_cota_hoje.cloudflare_neurons_gastos is 'Neurons da Cloudflare gastos hoje pelo site, de 10.000. O número exato da conta fica no painel da Cloudflare.';
@@ -272,7 +345,9 @@ comment on column public.assistente_cota_hoje.observacao is 'Lembrete de quando 
 comment on view public.assistente_uso_por_dia is 'Uso do assistente dia a dia (horário de Brasília), dos últimos 90 dias.';
 comment on column public.assistente_uso_por_dia.ia_gemma is 'Respondidas pelo Gemma (Cloudflare).';
 comment on column public.assistente_uso_por_dia.ia_groq is 'Respondidas pelo gpt-oss-120b (Groq).';
-comment on column public.assistente_uso_por_dia.respostas_fixas is 'Respondidas com texto pronto (assuntos proibidos ou sensíveis).';
+comment on column public.assistente_uso_por_dia.respostas_fixas is 'Respondidas com texto pronto (assuntos proibidos ou sensíveis, ou a pergunta de onde aparece um código de erro).';
+comment on column public.assistente_uso_por_dia.pediu_contexto is 'Vezes em que o assistente devolveu uma pergunta (falta o aparelho, o app ou onde o erro aparece). Também contam em respostas_fixas (sem IA) ou nas da IA.';
+comment on column public.assistente_uso_por_dia.respostas_gerais is 'Respostas gerais da IA, sem o site (botão "Ver uma resposta geral"). Também contam em ia_gemma ou ia_groq.';
 comment on column public.assistente_uso_por_dia.so_links is 'As IAs falharam ou estavam sem cota: mostrou só links do site.';
 comment on column public.assistente_uso_por_dia.ajudou_sim is 'Votos "Isso ajudou?" Sim.';
 comment on column public.assistente_uso_por_dia.ajudou_nao is 'Votos "Isso ajudou?" Não.';
@@ -292,7 +367,18 @@ comment on column public.assistente_paginas_mais_usadas.ajudou_nao is 'Quantas d
 
 comment on view public.assistente_para_melhorar is 'Perguntas dos últimos 30 dias que pedem atenção: viram pergunta nova no FAQ ou melhoria numa que já existe.';
 comment on column public.assistente_para_melhorar.quando is 'Quando foi perguntada (horário de Brasília).';
+comment on column public.assistente_para_melhorar.resposta is 'O que o assistente respondeu (vazio nas perguntas de antes de 09/12/2026).';
 comment on column public.assistente_para_melhorar.motivo is 'não ajudou (voto), só links (a IA não respondeu) ou a IA não citou nenhuma página (o site talvez não tenha a resposta).';
+
+comment on view public.assistente_conversas is 'Cada conversa com o assistente numa linha só, da mais nova para a mais antiga (só as de 10/12/2026 em diante).';
+comment on column public.assistente_conversas.conversa is 'Número aleatório da conversa (o mesmo da coluna conversa da tabela assistente_perguntas).';
+comment on column public.assistente_conversas.inicio is 'Quando a conversa começou (horário de Brasília).';
+comment on column public.assistente_conversas.mensagens is 'Quantas perguntas a pessoa fez nesta conversa (cada toque em "Ver uma resposta geral" conta como uma).';
+comment on column public.assistente_conversas.linha_do_tempo is 'A conversa inteira, na ordem: hora, o que a pessoa escreveu e o que o assistente respondeu. Entre parênteses: quem respondeu (gemma, groq, texto pronto ou só links), se foi pergunta de volta ou resposta geral, o voto e, quando a primeira IA falhou, o caminho até a resposta. Clique na célula para ler tudo.';
+comment on column public.assistente_conversas.modelos is 'IAs que responderam nesta conversa.';
+comment on column public.assistente_conversas.perguntas_de_volta is 'Quantas vezes o assistente devolveu uma pergunta. Mais de uma seguida é sinal de que ele se perdeu.';
+comment on column public.assistente_conversas.ajudou_nao is 'Quantas respostas da conversa tiveram voto "não ajudou".';
+comment on column public.assistente_para_melhorar.conversa is 'Número da conversa: filtre assistente_conversas por ele para ver a conversa inteira.';
 
 -- Conferência: deve mostrar 1 linha (com zeros, se ainda não houve pergunta).
 select * from public.assistente_cota_hoje;
