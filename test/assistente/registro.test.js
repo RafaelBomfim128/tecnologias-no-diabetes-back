@@ -78,6 +78,7 @@ describe('registro: a linha da tabela', () => {
         });
         assert.deepEqual(linha, {
             id: 'id-1',
+            conversa: null,
             pergunta: 'como calibrar o sensor',
             resposta: 'x',
             com_contexto: false,
@@ -154,5 +155,20 @@ describe('registro: gasto que o responder informa', () => {
         assert.equal(cota.usados, 4000);
         cota.retomar(NaN);
         assert.equal(cota.usados, 4000);
+    });
+});
+
+describe('registro: conversa', () => {
+    const base = { id: 'id-9', pergunta: 'oi', resposta: { texto: 'x', links: [], origem: 'ia', modelo: 'gemma' } };
+
+    test('guarda o número da conversa que o site mandou (em minúsculas)', () => {
+        const conversa = '0B6C1E2A-1111-4222-8333-944455556666';
+        assert.equal(montarRegistro({ ...base, conversa }).conversa, conversa.toLowerCase());
+    });
+
+    test('número fora do formato vira vazio (a pergunta é guardada assim mesmo)', () => {
+        for (const conversa of [undefined, null, '', 'abc', 123, { id: 1 }, "'; drop table x; --"]) {
+            assert.equal(montarRegistro({ ...base, conversa }).conversa, null);
+        }
     });
 });

@@ -2,7 +2,10 @@
 // Serve para ver as dúvidas mais comuns, o que ficou sem resposta e quanto das cotas grátis foi gasto.
 //
 // Privacidade (decisão do Rafael em 07/12/2026):
-// - sem IP, sem passe, sem nada que ligue uma pergunta a quem perguntou ou às outras perguntas da mesma pessoa;
+// - sem IP, sem passe, sem nada que ligue uma pergunta a quem perguntou;
+// - as perguntas da mesma conversa ficam ligadas por um número aleatório que o site cria a cada conversa
+//   (decisão do Rafael em 10/12/2026, para ver a conversa inteira). O número só existe na memória da página:
+//   não fica no aparelho, então duas visitas da mesma pessoa não se ligam;
 // - antes de guardar, tira e-mails, links e números longos (telefone, CPF, cartão do SUS);
 // - perguntas de emergência e de dose não têm o texto guardado (só a categoria);
 // - as perguntas anteriores da conversa não são guardadas (só se havia contexto);
@@ -55,12 +58,13 @@ function somar(lista, fn) {
 }
 
 // Monta a linha da tabela a partir do que o responder devolveu
-function montarRegistro({ id, pergunta, anteriores = [], resposta, tentativas = [], ms }) {
+function montarRegistro({ id, conversa, pergunta, anteriores = [], resposta, tentativas = [], ms }) {
     const groq = tentativas.filter(t => t.provedor === 'groq');
     const ultimoLimite = [...groq].reverse().map(t => t.limites).find(Boolean) || null;
     const usoTotal = lado => somar(tentativas, t => t.uso && t.uso[lado]);
     return {
         id,
+        conversa: typeof conversa === 'string' && ID_VALIDO.test(conversa) ? conversa.toLowerCase() : null,
         pergunta: limparParaGuardar(pergunta, resposta.categoria),
         resposta: limparResposta(resposta.texto, resposta.categoria),
         com_contexto: anteriores.length > 0,

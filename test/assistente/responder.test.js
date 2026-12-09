@@ -321,3 +321,61 @@ describe('resposta geral', () => {
         assert.match(r.texto, /Não consegui montar uma resposta geral/);
     });
 });
+
+describe('conversa com pergunta de volta', () => {
+    const PERGUNTOU = { texto: 'Esse erro aparece no:\n1. App oficial\n2. xDrip', pedeContexto: true };
+
+    test('resposta "1": a busca e a IA recebem a opção escolhida, e a IA não pode perguntar de novo', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        const { resposta: r } = await responder('Numero um', opcoes(f, { anteriores: ['deu erro no sensor'], ultima: PERGUNTOU }));
+        assert.equal(r.origem, 'ia');
+        const [sistema, usuario] = JSON.parse(f.de('cloudflare')[0].corpo).messages;
+        assert.match(sistema.content, /Não pergunte de novo/);
+        assert.match(usuario.content, /SUA ÚLTIMA RESPOSTA NESTA CONVERSA:\nEsse erro aparece no:/);
+        assert.match(usuario.content, /PERGUNTA: Numero um \(opção escolhida: App oficial\)$/);
+    });
+
+    test('a IA pergunta de novo logo depois de outra pergunta: sai como resposta comum, sem a marca', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo('PERGUNTA: Qual erro aparece no seu sensor?') });
+        const { resposta: r } = await responder('outro erro', opcoes(f, { ultima: PERGUNTOU }));
+        assert.equal(r.texto, 'Qual erro aparece no seu sensor?');
+        assert.equal(r.pedeContexto, undefined);
+        assert.equal(r.categoria, undefined);
+    });
+
+    test('código de erro logo depois de uma pergunta de volta: não pergunta onde de novo', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        const { resposta: r } = await responder('deu erro 502', opcoes(f, { ultima: PERGUNTOU }));
+        assert.equal(r.origem, 'ia');
+        assert.equal(f.de('cloudflare').length, 1);
+    });
+
+    test('última resposta comum: pode perguntar de volta normalmente', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo('PERGUNTA: Qual é o seu sensor?\n- Libre\n- Smart') });
+        const { resposta: r } = await responder('deu erro', opcoes(f, { ultima: { texto: 'Calibre com a seta reta.', pedeContexto: false } }));
+        assert.equal(r.pedeContexto, true);
+        assert.match(JSON.parse(f.de('cloudflare')[0].corpo).messages[0].content, /Comece essa resposta com "PERGUNTA:"/);
+    });
+});
+
+describe('conversa longa', () => {
+    const CINCO = ['como calibrar o sensor', 'obrigado', 'valeu', 'beleza', 'certo'];
+
+    test('a IA recebe as 5 perguntas anteriores', async () => {
+        const f = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        await responder('e agora?', opcoes(f, { anteriores: CINCO }));
+        const usuario = JSON.parse(f.de('cloudflare')[0].corpo).messages[1].content;
+        for (const p of CINCO) assert.match(usuario, new RegExp(`- ${p}
+`));
+    });
+
+    test('a busca usa só as 3 mais recentes: um assunto antigo não puxa a página dele', async () => {
+        const antigo = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        await responder('e agora?', opcoes(antigo, { anteriores: CINCO }));
+        assert.doesNotMatch(JSON.parse(antigo.de('cloudflare')[0].corpo).messages[1].content, /duvida-calibrar-sensor/);
+
+        const recente = fetchFalso({ cloudflare: () => respostaModelo(BOA) });
+        await responder('e agora?', opcoes(recente, { anteriores: CINCO.slice(2).concat('como calibrar o sensor') }));
+        assert.match(JSON.parse(recente.de('cloudflare')[0].corpo).messages[1].content, /duvida-calibrar-sensor/);
+    });
+});
