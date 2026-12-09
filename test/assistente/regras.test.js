@@ -231,8 +231,8 @@ describe('conversa com pergunta de volta', () => {
         const comPergunta = instrucoes();
         const semPergunta = instrucoes({ podePerguntar: false });
         assert.equal(comPergunta, SYSTEM_PROMPT);
-        assert.match(comPergunta, /Comece essa resposta com "PERGUNTA:"/);
-        assert.doesNotMatch(semPergunta, /Comece essa resposta com "PERGUNTA:"/);
+        assert.match(comPergunta, /começando com "PERGUNTA:"/);
+        assert.doesNotMatch(semPergunta, /começando com "PERGUNTA:"/);
         assert.match(semPergunta, /Não pergunte de novo/);
         assert.match(semPergunta, /"extensão" nem "reset"/);
     });
@@ -245,5 +245,19 @@ describe('conversa com pergunta de volta', () => {
 
     test('a pergunta pronta do código de erro traz as opções em lista (viram botões no site)', () => {
         assert.deepEqual(opcoesDaResposta(pedirOndeAparece('erro 502').resposta), ['Nightscout', 'xDrip', 'Juggluco', 'AndroidAPS', 'App do sensor']);
+    });
+});
+
+describe('pergunta de volta com várias perguntas em lista', () => {
+    const PERGUNTAS = '- Qual é o sensor?\n- Qual é o aplicativo?\n- Qual é a mensagem de erro que aparece?';
+
+    test('lista de perguntas não vira opção (nem "1" vira "Qual é o sensor?")', () => {
+        assert.deepEqual(opcoesDaResposta(PERGUNTAS), []);
+        assert.equal(escolherOpcao('1', { texto: PERGUNTAS, pedeContexto: true }), null);
+    });
+
+    test('a IA é avisada de que as linhas com "- " são respostas, não perguntas', () => {
+        assert.match(SYSTEM_PROMPT, /UMA pergunta curta/);
+        assert.match(SYSTEM_PROMPT, /nunca outras perguntas/);
     });
 });

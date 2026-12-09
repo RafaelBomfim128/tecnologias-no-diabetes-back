@@ -12,7 +12,7 @@ const NUNCA = `Nunca:
 
 // Pedir contexto (09/12/2026; revisto em 10/12/2026): no máximo uma pergunta de volta seguida. Quando a última
 // resposta já foi uma pergunta, a IA recebe a regra de não perguntar de novo (o backend também garante, em responder.js).
-const REGRA_PERGUNTAR = '- Se a pergunta estiver vaga e a resposta mudar conforme o aparelho, o app ou o lugar onde algo aparece (por exemplo: "esse erro" sem dizer onde aparece; "a bomba" ou "o relógio" sem dizer qual), não chute. Responda só com uma pergunta curta pedindo o que falta. Comece essa resposta com "PERGUNTA:", escreva de 2 a 4 opções, uma por linha, começando com "- " (de preferência as que aparecem nos trechos), e não escreva "Veja:".';
+const REGRA_PERGUNTAR = '- Se a pergunta estiver vaga e a resposta mudar conforme o aparelho, o app ou o lugar onde algo aparece (por exemplo: "esse erro" sem dizer onde aparece; "a bomba" ou "o relógio" sem dizer qual), não chute. Responda só com UMA pergunta curta pedindo o que falta, numa linha, começando com "PERGUNTA:". Depois, de 2 a 4 respostas possíveis para a pessoa tocar, uma por linha, começando com "- ": nomes curtos, como "- Libre", "- Smart" ou "- xDrip" (de preferência os que aparecem nos trechos). As linhas com "- " são respostas, nunca outras perguntas. Não escreva "Veja:".';
 const REGRA_NAO_PERGUNTAR = '- Você acabou de fazer uma pergunta à pessoa (veja SUA ÚLTIMA RESPOSTA), e a PERGUNTA é a resposta dela. Não pergunte de novo: responda com o que os trechos têm sobre o que ela disse. Se faltar algo, diga o que encontrou e indique o grupo do WhatsApp do aparelho.';
 
 function instrucoes({ podePerguntar = true } = {}) {
@@ -172,12 +172,15 @@ function montarMensagem(pergunta, trechos, grupos, anteriores = [], ultima = nul
 }
 
 // Opções de uma pergunta de volta: as linhas de lista ("- Nightscout", "1. App oficial")
+// Uma lista de perguntas ("- Qual é o sensor?") não é uma lista de opções: devolve vazio
+// (o site também não mostra botões nesse caso; a pessoa escreve a resposta).
 function opcoesDaResposta(texto) {
-    return String(texto || '').split(/\r?\n/)
+    const itens = String(texto || '').split(/\r?\n/)
         .map(l => l.match(/^\s*(?:[-*•]|\d{1,2}[.)])\s+(.+?)\s*$/))
         .filter(Boolean)
         .map(m => m[1].replace(/\*\*/g, '').trim())
         .filter(Boolean);
+    return itens.some(i => /\?$/.test(i)) ? [] : itens;
 }
 
 const ORDINAIS = { um: 1, uma: 1, primeiro: 1, primeira: 1, dois: 2, duas: 2, segundo: 2, segunda: 2, tres: 3, terceiro: 3, terceira: 3, quatro: 4, quarto: 4, quarta: 4, cinco: 5, quinto: 5, quinta: 5 };
