@@ -142,6 +142,7 @@ describe('rotas /api/assistente', () => {
         assert.equal(registros.length, 1);
         assert.equal(registros[0].id, res.corpo.registro);
         assert.equal(registros[0].pergunta, 'meu e-mail é [e-mail], como calibrar?');
+        assert.equal(registros[0].resposta, res.corpo.texto, 'guarda a resposta que a pessoa viu');
         assert.equal(registros[0].com_contexto, true);
         assert.equal(registros[0].origem, 'ia');
         assert.equal(registros[0].modelo, 'groq');

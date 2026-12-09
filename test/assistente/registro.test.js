@@ -1,6 +1,6 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { limparParaGuardar, montarRegistro } = require('../../assistente/registro');
+const { limparParaGuardar, limparResposta, montarRegistro, MAX_RESPOSTA } = require('../../assistente/registro');
 const { responder } = require('../../assistente/responder');
 const { CotaCloudflare, Pausas, limitesDoDia, chamarModelo, MODELOS } = require('../../assistente/modelos');
 const { criarIndice } = require('../../assistente/busca');
@@ -24,6 +24,45 @@ describe('registro: o que é guardado da pergunta', () => {
     });
 });
 
+describe('registro: o que é guardado da resposta', () => {
+    test('mantém os passos e os links do site; tira e-mail, número longo e link de fora', () => {
+        const texto = [
+            'Você pode baixar o xDrip no site.',
+            '1. Abra https://tecnologiasnodiabetes.com.br/downloads.html e toque em Baixar.',
+            '2. Veja também tecnologiasnodiabetes.com.br/xdrip ou www.tecnologiasnodiabetes.com.br.',
+            '3. Seu Nightscout https://meu-ns.fly.dev/?token=abc ou meuns.herokuapp.com.',
+            '4. Escreva para a.b@c.com.br ou ligue (11) 98765-4321.'
+        ].join('\n');
+        assert.equal(limparResposta(texto, null), [
+            'Você pode baixar o xDrip no site.',
+            '1. Abra https://tecnologiasnodiabetes.com.br/downloads.html e toque em Baixar.',
+            '2. Veja também tecnologiasnodiabetes.com.br/xdrip ou www.tecnologiasnodiabetes.com.br.',
+            '3. Seu Nightscout [link] ou [link].',
+            '4. Escreva para [e-mail] ou ligue [número].'
+        ].join('\n'));
+    });
+
+    test('um domínio parecido com o do site não passa', () => {
+        assert.equal(limparResposta('abra https://tecnologiasnodiabetes.com.br.golpe.com/x', null), 'abra [link]');
+    });
+
+    test('mantém números curtos (glicemia, versões) e junta linhas em branco demais', () => {
+        assert.equal(limparResposta('Glicemia 250 no Smart 2.0\n\n\n\nfim  do   texto', null), 'Glicemia 250 no Smart 2.0\n\nfim do texto');
+    });
+
+    test('emergência e dose: a resposta não é guardada; texto vazio vira vazio', () => {
+        assert.equal(limparResposta('Ligue 192 agora.', 'emergencia'), null);
+        assert.equal(limparResposta('Fale com a equipe de saúde.', 'dose'), null);
+        assert.equal(limparResposta('Siga o prazo oficial do sensor.', 'prazo_do_sensor'), 'Siga o prazo oficial do sensor.');
+        assert.equal(limparResposta('', null), null);
+        assert.equal(limparResposta(undefined, null), null);
+    });
+
+    test(`corta respostas muito longas em ${MAX_RESPOSTA} caracteres`, () => {
+        assert.equal(limparResposta('a'.repeat(MAX_RESPOSTA + 500), null).length, MAX_RESPOSTA);
+    });
+});
+
 describe('registro: a linha da tabela', () => {
     test('soma tokens e neurons das tentativas e guarda o que o Groq disse que resta no dia', () => {
         const linha = montarRegistro({
@@ -40,6 +79,7 @@ describe('registro: a linha da tabela', () => {
         assert.deepEqual(linha, {
             id: 'id-1',
             pergunta: 'como calibrar o sensor',
+            resposta: 'x',
             com_contexto: false,
             origem: 'ia',
             categoria: null,
@@ -60,10 +100,22 @@ describe('registro: a linha da tabela', () => {
     test('resposta fixa: sem tentativas e sem gasto', () => {
         const linha = montarRegistro({ id: 'id-2', pergunta: 'qual a dose?', resposta: { texto: 'x', links: [], origem: 'fixa', categoria: 'dose' }, ms: 3 });
         assert.equal(linha.pergunta, null);
+        assert.equal(linha.resposta, null);
         assert.equal(linha.categoria, 'dose');
         assert.equal(linha.tentativas, null);
         assert.equal(linha.cf_neurons, 0);
         assert.equal(linha.groq_restante_dia, null);
+    });
+
+    test('pergunta de volta (pedir_contexto): guarda a pergunta, a resposta e a categoria', async () => {
+        const { resposta: r, tentativas } = await responder('Esse erro 502 refere a que?', {
+            indice: criarIndice(CONTEUDO), cota: new CotaCloudflare(), pausas: new Pausas(), env: ENV, fetchImpl: fetchFalso({})
+        });
+        const linha = montarRegistro({ id: 'id-3', pergunta: 'Esse erro 502 refere a que?', resposta: r, tentativas, ms: 2 });
+        assert.equal(linha.categoria, 'pedir_contexto');
+        assert.equal(linha.origem, 'fixa');
+        assert.equal(linha.pergunta, 'Esse erro 502 refere a que?');
+        assert.equal(linha.resposta, r.texto);
     });
 });
 

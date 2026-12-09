@@ -1,5 +1,9 @@
 // Assistente com IA do site ("Pergunte ao TnD").
-//   POST /api/assistente           { pergunta, token | passe, anteriores? }  -> { texto, links, grupo, origem, modelo?, passe?, registro }
+//   POST /api/assistente           { pergunta, token | passe, anteriores?, geral? }
+//                                  -> { texto, links, grupo, origem, modelo?, categoria?, pedeContexto?, podeGeral?, geral?, passe?, registro }
+//                                  pedeContexto: true quando a resposta é uma pergunta de volta (falta o aparelho, o app ou onde o erro aparece)
+//                                  podeGeral: true quando o site não tem a resposta; o site oferece "Ver uma resposta geral",
+//                                  que manda a mesma pergunta com geral: true (resposta da IA sem o site, com aviso)
 //                                  anteriores: até 2 perguntas anteriores da conversa (só as perguntas)
 //                                  passe: entregue depois do Turnstile; vale 30 min (assistente/passe.js)
 //                                  registro: número aleatório da linha guardada, para o voto
@@ -64,7 +68,7 @@ function criarAssistente({
 
     async function perguntar(req, res) {
         if (!verificarOrigem(req, res)) return;
-        const { pergunta, token, anteriores, passe } = req.body || {};
+        const { pergunta, token, anteriores, passe, geral } = req.body || {};
         const texto = limparTexto(pergunta);
         if (!textoValido(texto)) {
             return res.status(400).json({ error: 'pergunta_invalida', min: MIN_CARACTERES, max: MAX_CARACTERES });
@@ -82,7 +86,7 @@ function criarAssistente({
         try {
             const inicio = Date.now();
             const conversa = limparAnteriores(anteriores);
-            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: conversa });
+            const { resposta, tentativas } = await responderImpl(texto, { indice: conteudo.indice, cota, pausas, env, anteriores: conversa, geral: geral === true });
             const ms = Date.now() - inicio;
             somar(CONTADORES.perguntas);
             somar(resposta.origem === 'ia' ? CONTADORES[resposta.modelo] || CONTADORES.gemma : CONTADORES[resposta.origem]);
