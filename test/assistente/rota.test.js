@@ -37,6 +37,45 @@ describe('conteúdo do site', () => {
         assert.equal(conteudo.pronto(), true);
     });
 
+    test('confere com a etiqueta de versão: sem mudança, não baixa de novo; com versão nova, troca o índice', async () => {
+        const pedidos = [];
+        let atual = { etag: '"v1"', corpo: CONTEUDO };
+        const fetchImpl = async (url, opcoes = {}) => {
+            const enviada = (opcoes.headers || {})['If-None-Match'];
+            pedidos.push(enviada || null);
+            if (enviada === atual.etag) return new Response(null, { status: 304 });
+            return resposta(200, atual.corpo, { ETag: atual.etag });
+        };
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl });
+        assert.equal(await conteudo.atualizar(), true);
+        const primeiro = conteudo.indice;
+        assert.equal(await conteudo.atualizar(), true);
+        assert.equal(conteudo.indice, primeiro, 'sem mudança: o mesmo índice');
+        assert.deepEqual(pedidos, [null, '"v1"']);
+
+        atual = { etag: '"v2"', corpo: { ...CONTEUDO, versao: 'nova' } };
+        assert.equal(await conteudo.atualizar(), true);
+        assert.equal(conteudo.indice.versao, 'nova');
+        assert.equal(await conteudo.atualizar(), true);
+        assert.deepEqual(pedidos, [null, '"v1"', '"v1"', '"v2"']);
+    });
+
+    test('arquivo novo com defeito: fica com o anterior e tenta baixar de novo na próxima conferência', async () => {
+        let corpo = CONTEUDO;
+        const pedidos = [];
+        const fetchImpl = async (url, opcoes = {}) => {
+            pedidos.push((opcoes.headers || {})['If-None-Match'] || null);
+            return resposta(200, corpo, { ETag: corpo === CONTEUDO ? '"v1"' : '"quebrado"' });
+        };
+        const conteudo = new Conteudo({ fonte: 'https://site/assistente-corpus.json', fetchImpl });
+        assert.equal(await conteudo.atualizar(), true);
+        corpo = '{ quebrado';
+        assert.equal(await conteudo.atualizar(), true);
+        assert.equal(conteudo.indice.versao, 'abc123');
+        assert.equal(await conteudo.atualizar(), true);
+        assert.deepEqual(pedidos, [null, '"v1"', '"v1"']);
+    });
+
     test('sem conteúdo nenhum, não fica pronto', async () => {
         const conteudo = new Conteudo({ fonte: 'https://site/x.json', fetchImpl: async () => resposta(404, {}) });
         assert.equal(await conteudo.atualizar(), false);
