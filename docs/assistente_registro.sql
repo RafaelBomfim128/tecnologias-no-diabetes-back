@@ -24,6 +24,10 @@
 -- 10/12/2026: coluna "conversa" (número aleatório da conversa, criado pelo site) e a consulta pronta
 -- assistente_conversas: a conversa inteira numa linha, na ordem (pessoa, assistente, pessoa…). As perguntas de
 -- antes desta data ficam sem conversa e não aparecem nela. Basta rodar o arquivo inteiro de novo.
+-- 10/12/2026: as consultas prontas com lista começam pela coluna "ordem" (1 = a primeira da lista). O Table Editor
+-- do Supabase ignora o "order by" da consulta e organiza pela primeira coluna, do menor para o maior; com a
+-- "ordem" na frente, a lista já abre do jeito certo (as mais recentes ou as mais repetidas em cima).
+-- "inicio" e "quando" viraram data e hora de verdade (antes eram texto, e ordenar por elas errava na virada do mês).
 
 create table if not exists public.assistente_perguntas (
     id                uuid primary key,
@@ -135,6 +139,8 @@ grant execute on function public.assistente_neurons_hoje() to anon;
 
 
 -- ===================== Consultas prontas (Table Editor › aparecem na lista como "view") =====================
+-- O Table Editor organiza pela primeira coluna, do menor para o maior, e não respeita o "order by" da consulta.
+-- Por isso as listas começam pela coluna "ordem" (1 = a que deve ficar em cima).
 -- Ficam fechadas para a API (security_invoker + revoke): só o painel do Supabase vê.
 -- São apagadas e criadas de novo a cada vez que este arquivo roda (não guardam dados; os dados ficam na tabela).
 -- A descrição de cada coluna está no fim do arquivo (comment on): no Table Editor, aparece ao passar o
@@ -194,6 +200,7 @@ left join ultimo_groq u on true;
 -- 2) Uso por dia (horário de Brasília)
 create view public.assistente_uso_por_dia with (security_invoker = true) as
 select
+    row_number() over (order by min(criada_em) desc)                    as ordem,
     (criada_em at time zone 'America/Sao_Paulo')::date                  as dia,
     count(*)                                                            as perguntas,
     count(*) filter (where origem = 'ia' and modelo = 'gemma')          as ia_gemma,
@@ -208,12 +215,13 @@ select
     sum(groq_tokens)                                                    as groq_tokens,
     round(avg(ms) / 1000.0, 1)                                          as segundos_em_media
 from public.assistente_perguntas
-group by 1
-order by 1 desc;
+group by 2
+order by 2 desc;
 
 -- 3) Perguntas que se repetem (últimos 30 dias). Agrupa pelo texto sem maiúsculas e sem pontuação.
 create view public.assistente_duvidas_frequentes with (security_invoker = true) as
 select
+    row_number() over (order by count(*) desc, max(criada_em) desc)     as ordem,
     regexp_replace(lower(pergunta), '[^[:alnum:][:space:]]', '', 'g')  as pergunta,
     count(*)                                                            as vezes,
     count(*) filter (where origem = 'guiado')                           as so_links,
@@ -223,25 +231,27 @@ from public.assistente_perguntas
 where pergunta is not null and criada_em > now() - interval '30 days'
   and categoria is distinct from 'conhecimento_geral'
   and categoria is distinct from 'geral_sem_resposta'
-group by 1
+group by 2
 order by vezes desc, max(criada_em) desc;
 
 -- 4) Páginas do site mais usadas nas respostas (últimos 30 dias): mostra os assuntos mais procurados
 create view public.assistente_paginas_mais_usadas with (security_invoker = true) as
 select
+    row_number() over (order by count(*) desc, pagina)  as ordem,
     pagina,
     count(*)                                  as vezes,
     count(*) filter (where ajudou = false)    as ajudou_nao
 from public.assistente_perguntas, unnest(paginas) as pagina
 where criada_em > now() - interval '30 days'
-group by 1
-order by vezes desc;
+group by 2
+order by vezes desc, pagina;
 
 -- 5) O que precisa de atenção (últimos 30 dias): só links (sem IA), sem página do site ou com "não ajudou".
 --    É daqui que saem as perguntas novas do FAQ.
 create view public.assistente_para_melhorar with (security_invoker = true) as
 select
-    to_char(criada_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as quando,
+    row_number() over (order by criada_em desc)                          as ordem,
+    (criada_em at time zone 'America/Sao_Paulo')::timestamp(0)           as quando,
     pergunta,
     case
         when categoria = 'conhecimento_geral' and ajudou = false then 'resposta geral (o site não tem); não ajudou'
@@ -268,8 +278,9 @@ order by criada_em desc;
 --    assistente_para_melhorar) e filtre aqui por ele.
 create view public.assistente_conversas with (security_invoker = true) as
 select
+    row_number() over (order by min(criada_em) desc)                            as ordem,
     conversa,
-    to_char(min(criada_em) at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI')  as inicio,
+    (min(criada_em) at time zone 'America/Sao_Paulo')::timestamp(0)             as inicio,
     count(*)                                                                    as mensagens,
     string_agg(
         to_char(criada_em at time zone 'America/Sao_Paulo', 'HH24:MI') || ' Pessoa: '
@@ -379,6 +390,12 @@ comment on column public.assistente_conversas.modelos is 'IAs que responderam ne
 comment on column public.assistente_conversas.perguntas_de_volta is 'Quantas vezes o assistente devolveu uma pergunta. Mais de uma seguida é sinal de que ele se perdeu.';
 comment on column public.assistente_conversas.ajudou_nao is 'Quantas respostas da conversa tiveram voto "não ajudou".';
 comment on column public.assistente_para_melhorar.conversa is 'Número da conversa: filtre assistente_conversas por ele para ver a conversa inteira.';
+
+comment on column public.assistente_uso_por_dia.ordem is '1 = o dia mais recente.';
+comment on column public.assistente_duvidas_frequentes.ordem is '1 = a pergunta mais repetida.';
+comment on column public.assistente_paginas_mais_usadas.ordem is '1 = a página mais usada.';
+comment on column public.assistente_para_melhorar.ordem is '1 = a pergunta mais recente.';
+comment on column public.assistente_conversas.ordem is '1 = a conversa mais recente.';
 
 -- Conferência: deve mostrar 1 linha (com zeros, se ainda não houve pergunta).
 select * from public.assistente_cota_hoje;
