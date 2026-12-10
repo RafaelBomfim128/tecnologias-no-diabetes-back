@@ -146,6 +146,16 @@ describe('erros de digitação', () => {
         }
     });
 
+    test('"Libre 2" conta como Libre 2 Plus (o site só fala do 2 Plus)', () => {
+        for (const pergunta of ['O libre 2.da para espelhar no xdrip?', 'meu livre 2 perdeu o sinal', 'libre2 no xdrip', 'Libre 2 Plus no xDrip']) {
+            const t = termos(pergunta);
+            assert.ok(t.includes('libre') && t.includes('plus'), pergunta);
+            assert.equal(t.filter(x => x === 'plus').length, 1, pergunta);
+        }
+        assert.ok(!termos('libre 20 dias').includes('plus'));
+        assert.ok(!termos('libre 1 com miaomiao').includes('plus'));
+    });
+
     test('"abaixar a glicose" não vira baixar; "abaixar o app" vira', () => {
         assert.ok(!termos('como abaixar a glicose').includes('baix'));
         assert.ok(termos('como abaixar o app').includes('baix'));
