@@ -261,3 +261,11 @@ describe('pergunta de volta com várias perguntas em lista', () => {
         assert.match(SYSTEM_PROMPT, /nunca outras perguntas/);
     });
 });
+
+describe('versão do aparelho', () => {
+    test('a IA usa os trechos da versão mais próxima ("Libre 2" → Libre 2 Plus) e diz qual é', () => {
+        assert.match(SYSTEM_PROMPT, /versão mais próxima/);
+        assert.match(SYSTEM_PROMPT, /"Libre 2" quase sempre é o Libre 2 Plus/);
+        assert.match(instrucoes({ podePerguntar: false }), /versão mais próxima/);
+    });
+});
