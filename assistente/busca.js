@@ -34,6 +34,9 @@ const APELIDOS = [
     [/\bandroid\s+aps\b/g, 'androidaps'],
     // o corretor do celular troca Libre por "livre"; "espaço livre", "tempo livre" etc. continuam
     [/(?<!\b(?:espaco|tempo|memoria|armazenamento|acesso|software|codigo|gratis|graca|horario|uso)\s)\blivre(s?)\b/g, 'libre$1'],
+    // Na comunidade, "Libre 2" quase sempre é o Libre 2 Plus, e o site só fala do 2 Plus (decisão do Rafael,
+    // 10/12/2026). Vem depois de "livre" → "libre", para "livre 2" também valer.
+    [/\blibre ?2\b(?! ?plus\b)/g, 'libre 2 plus'],
     // "simbionic", "simbionix", "sinbionics", "sibionix"
     [/\bsi[mn]?bion[ie]?[ckx]s?\b/g, 'sibionics'],
     [/\bfree\s+style\b/g, 'freestyle'],

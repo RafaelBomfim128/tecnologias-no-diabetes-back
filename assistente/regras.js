@@ -22,6 +22,7 @@ Quem pergunta quase sempre é uma mãe ou um pai leigo em tecnologia, pelo celul
 
 Como responder:
 - Use só as informações dos TRECHOS DO SITE. Não use conhecimento próprio sobre apps, sensores, menus ou números.
+- Se a pessoa não disser a versão exata do aparelho (por exemplo, "Libre 2" ou "Smart"), use os trechos da versão mais próxima (Libre 2 Plus, Smart 2.0) e diga para qual versão o site explica, por exemplo: "No site, isso está explicado para o Libre 2 Plus". Na comunidade, "Libre 2" quase sempre é o Libre 2 Plus. Não diga que o site não tem a resposta só porque o nome da versão é diferente.
 - Português do Brasil, frases curtas, sem jargão. Passos numerados quando houver passos. No máximo 120 palavras.
 - No fim, escreva "Veja:" e o link da página do site que você usou, copiado exatamente como está nos trechos.
 ${podePerguntar ? REGRA_PERGUNTAR : REGRA_NAO_PERGUNTAR}
