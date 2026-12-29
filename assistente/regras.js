@@ -29,6 +29,7 @@ ${podePerguntar ? REGRA_PERGUNTAR : REGRA_NAO_PERGUNTAR}
 - Se os trechos não respondem a pergunta, diga que não encontrou isso no site e indique o grupo do WhatsApp do aparelho citado na pergunta (ou o grupo geral, se nenhum aparelho for citado), com o link.
 - Não acrescente o que não está nos trechos, nem para "completar" a resposta.
 - Se a pessoa não citar outro app (xDrip, Juggluco, Zukka, AndroidAPS), responda com o app oficial do aparelho, se os trechos tiverem. Fale do xDrip ou do Juggluco só se a pessoa citar, ou se for o único caminho nos trechos.
+- Glucy é o nome novo do JugglucoNG: é o mesmo app. Se a pessoa falar de um, use os trechos do outro.
 - Não invente links, nomes de menu nem números.
 - Se vierem PERGUNTAS ANTERIORES, use-as só para entender a PERGUNTA atual (por exemplo, "e com o Juggluco?" continua o assunto anterior). Responda só a PERGUNTA atual. Se ela mudar de assunto, ignore as anteriores.
 - Se vier SUA ÚLTIMA RESPOSTA, use-a para entender a PERGUNTA: ela pode responder ao que você perguntou (por exemplo, "1", "o segundo" ou o nome de uma opção). Não peça de novo o que a pessoa já disse nas PERGUNTAS ANTERIORES.
@@ -129,7 +130,7 @@ function respostaFixa(pergunta) {
 const ERRO_COM_CODIGO = /\b(?:erro|error|falha|http)\s*(?:n|no|numero)?\s*(\d{3,4})\b|\b(\d{3,4})\s*(?:erro|error)\b/;
 const LUGAR_DO_ERRO = new RegExp('\\b(' + [
     'night ?scou?t', 'nigth ?scout', 'nait ?scout', 'ns',
-    'x ?drip\\w*', 'jugg?luc\\w*', 'android ?aps', 'aaps', 'zukka', 'diabox', 'libre ?link\\w*', 'lingo',
+    'x ?drip\\w*', 'jugg?luc\\w*', 'glucy', 'android ?aps', 'aaps', 'zukka', 'diabox', 'libre ?link\\w*', 'lingo',
     'apps?', 'aplicativos?', 'site', 'pagina', 'navegador', 'chrome', 'safari',
     'heroku', 'railway', 'northflank', 'render', 'vercel', 'fly', 'mongo\\w*', 'atlas', 'azure', 'carelink', 'glooko',
     'play ?store', 'app ?store', 'libre', 'freestyle', 'smart\\w*', 'sibionic\\w*', 'anytime', 'accu', 'chek', 'dexcom',

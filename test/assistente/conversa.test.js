@@ -156,6 +156,10 @@ describe('erros de digitação', () => {
         assert.ok(!termos('libre 1 com miaomiao').includes('plus'));
     });
 
+    test('Glucy é o nome novo do JugglucoNG: os dois acham as mesmas páginas', () => {
+        assert.deepEqual(termos('como calibrar no Glucy?'), termos('como calibrar no JugglucoNG?'));
+    });
+
     test('"abaixar a glicose" não vira baixar; "abaixar o app" vira', () => {
         assert.ok(!termos('como abaixar a glicose').includes('baix'));
         assert.ok(termos('como abaixar o app').includes('baix'));
