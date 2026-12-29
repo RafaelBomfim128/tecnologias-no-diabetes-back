@@ -32,6 +32,8 @@ const APELIDOS = [
     [/\b(?:x|xis|xiz|chis|shis)\s?drip[eiy]?\b/g, 'xdrip'],
     [/\b(?:night|nigth|nait|naiti|naite|naight)\s?(?:scout|scaut|iscaut|iscout|scalt|scot)\b/g, 'nightscout'],
     [/\bandroid\s+aps\b/g, 'androidaps'],
+    // o JugglucoNG mudou de nome para Glucy (12/2026): os dois nomes contam como um só
+    [/\bglucy\b/g, 'jugglucong'],
     // o corretor do celular troca Libre por "livre"; "espaço livre", "tempo livre" etc. continuam
     [/(?<!\b(?:espaco|tempo|memoria|armazenamento|acesso|software|codigo|gratis|graca|horario|uso)\s)\blivre(s?)\b/g, 'libre$1'],
     // Na comunidade, "Libre 2" quase sempre é o Libre 2 Plus, e o site só fala do 2 Plus (decisão do Rafael,
